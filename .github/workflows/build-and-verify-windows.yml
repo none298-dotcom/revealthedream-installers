@@ -63,6 +63,12 @@ on:
         description: "Verify THIS exact installer URL instead of building one (leave blank to build)"
         type: string
         default: ""
+      # The in-app payment window (owner 2026-12-01). Creates ONE real, unpaid Stripe Checkout session with the placeholder address
+      # proof-checkout@example.com, opens it in the app's own web view window and photographs it. Charges nothing, never enters card data.
+      checkout_proof:
+        description: "Open one real unpaid Stripe Checkout page in the app's own window and photograph it"
+        type: boolean
+        default: false
 
 # JOBS, NOT ONE JOB, AND THE SPLIT IS THE SECURITY PROPERTY (SECURITY-AUDIT-2026-09-14 P-2).
 #
@@ -290,8 +296,64 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # THE PAYMENT WINDOW'S HELPER (owner 2026-12-01): a small Rust program (android/desktop/checkout-helper, wry + tao) that hosts the
+  # WebView2 window and checks every navigation. contents: read only, and no id-token, like every job that runs build tooling here.
+  # Built with --locked from the committed Cargo.lock and a PINNED Rust, so the same source gives the same dependency set.
+  #
+  # SIGNING. The helper is signed exactly as the main "Reveal the Dream.exe" is: the INSTALLER is signed (sign-installer) and nothing
+  # inside it is signed on its own. If that ever changes for the main EXE, add the helper to the same step. Signing it separately
+  # would need a sign job with id-token: write, built like sign-widget.
+  build-checkout-helper:
+    permissions:
+      contents: read
+    runs-on: windows-2022
+    steps:
+      - name: Check out the PRIVATE source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/revealthedream
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+
+      - name: Pinned Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal
+          rustup default 1.85.0
+          rustc --version
+          cargo --version
+
+      - name: The lock file must be committed
+        shell: pwsh
+        run: |
+          if (-not (Test-Path android/desktop/checkout-helper/Cargo.lock)) { Write-Error "android/desktop/checkout-helper/Cargo.lock is not committed. Generate it once with Rust 1.85.0 (the manifest sets resolver 3, so versions that need a newer Rust are skipped) and commit it. Every build and test below runs with --locked, so only the committed lock is used."; exit 1 }
+
+      # The allow-list's own tests, including every line of the vector file the Kotlin suite also reads.
+      - name: Test the helper's allow-list
+        shell: pwsh
+        working-directory: android/desktop/checkout-helper
+        run: cargo test --locked --release
+
+      - name: Build the helper
+        shell: pwsh
+        working-directory: android/desktop/checkout-helper
+        run: |
+          cargo build --locked --release
+          $exe = "target\release\rtd-checkout-helper.exe"
+          if (-not (Test-Path $exe)) { Write-Error "No helper was built."; exit 1 }
+          Write-Host "helper: $([math]::Round((Get-Item $exe).Length/1KB)) KB"
+
+      - name: Upload the helper
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: checkout-helper-windows
+          path: android/desktop/checkout-helper/target/release/rtd-checkout-helper.exe
+          if-no-files-found: error
+          retention-days: 1
+
   build-installer:
-    needs: sign-widget
+    needs: [sign-widget, build-checkout-helper]
     permissions:
       contents: read
     runs-on: windows-2022
@@ -338,6 +400,22 @@ jobs:
           if (-not (Test-Path "$env:RUNNER_TEMP\widget-provider\RevealWidgetProvider.exe")) { Write-Error "The downloaded provider has no RevealWidgetProvider.exe"; exit 1 }
           Copy-Item "$env:RUNNER_TEMP\widget-provider\*" $res -Recurse -Force
           Write-Host "Staged $((Get-ChildItem $res -Recurse -File).Count) files"
+
+      - name: Download the payment window helper
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: checkout-helper-windows
+          path: ${{ runner.temp }}/checkout-helper
+
+      # Beside the widget provider, so jpackage ships it under app\resources. Before the installer is built, for the same reason.
+      - name: Stage the payment window helper into the app resources
+        shell: pwsh
+        run: |
+          $res = "android/desktop/resources/windows"
+          New-Item -ItemType Directory -Force -Path $res | Out-Null
+          $exe = "$env:RUNNER_TEMP\checkout-helper\rtd-checkout-helper.exe"
+          if (-not (Test-Path $exe)) { Write-Error "The downloaded helper is missing."; exit 1 }
+          Copy-Item $exe "$res/rtd-checkout-helper.exe"
 
       # No Android SDK is installed here and none is needed: :desktop is plain Kotlin/JVM.
       # Verified 2026-08-02 on a checkout with local.properties removed and ANDROID_HOME cleared.
@@ -1426,6 +1504,78 @@ jobs:
         with:
           name: windows-widget-card
           path: ${{ runner.temp }}/widget-card/*
+          if-no-files-found: warn
+
+      # THE IN-APP PAYMENT WINDOW, on a real Windows runner (owner 2026-12-01).
+      #
+      # Two questions, kept apart. (1) Can the INSTALLED package host the window: the helper must be in app\resources. Judged on the
+      # installed bytes. (2) Does WebView2 load a real Stripe Checkout page: judged from the SOURCE checkout by the verify harness (absent
+      # from the package by design) through the same HelperPresenter the app uses, driving the helper built above. The helper reports a
+      # real page_loaded event, and the PNG is a second check a person has to look at.
+      - name: The installed package carries the payment window helper
+        if: ${{ inputs.checkout_proof }}
+        shell: pwsh
+        run: |
+          $exe = "${{ steps.installed.outputs.exe }}"
+          $root = Split-Path $exe -Parent
+          $found = @(Get-ChildItem -Path $root -Filter "rtd-checkout-helper.exe" -Recurse -ErrorAction SilentlyContinue)
+          if ($found.Count -ne 1) { Write-Error "Expected one rtd-checkout-helper.exe under $root, found $($found.Count)."; exit 1 }
+          Write-Host "installed helper: $($found[0].FullName) ($([math]::Round($found[0].Length/1KB)) KB)"
+          if ($found[0].DirectoryName -notlike "*\app\resources") { Write-Error "The helper is not in app\resources, where the app looks for it: $($found[0].DirectoryName)"; exit 1 }
+
+      - name: Make sure the WebView2 runtime is present
+        if: ${{ inputs.checkout_proof }}
+        shell: pwsh
+        run: |
+          $id = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          $keys = @("HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\$id", "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\$id", "HKCU:\Software\Microsoft\EdgeUpdate\Clients\$id")
+          $pv = $keys | ForEach-Object { (Get-ItemProperty -Path $_ -Name pv -ErrorAction SilentlyContinue).pv } | Where-Object { $_ } | Select-Object -First 1
+          if ($pv) { Write-Host "WebView2 runtime $pv is already installed."; exit 0 }
+          Write-Host "WebView2 runtime not found: installing the Evergreen bootstrapper (Microsoft's own, silent)."
+          $boot = Join-Path $env:RUNNER_TEMP "MicrosoftEdgeWebview2Setup.exe"
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $boot
+          $sig = Get-AuthenticodeSignature $boot
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft Corporation') { Write-Error "The WebView2 bootstrapper is not signed by Microsoft: $($sig.Status)"; exit 1 }
+          Start-Process -FilePath $boot -ArgumentList "/silent","/install" -Wait
+          $pv = $keys | ForEach-Object { (Get-ItemProperty -Path $_ -Name pv -ErrorAction SilentlyContinue).pv } | Where-Object { $_ } | Select-Object -First 1
+          if (-not $pv) { Write-Error "WebView2 is still missing after the bootstrapper ran."; exit 1 }
+          Write-Host "WebView2 runtime $pv installed."
+
+      - name: Download the payment window helper for the proof
+        if: ${{ inputs.checkout_proof }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: checkout-helper-windows
+          path: ${{ runner.temp }}/checkout-helper-proof
+
+      - name: Open one real unpaid Stripe Checkout page in the app's window and photograph it
+        if: ${{ inputs.checkout_proof }}
+        shell: pwsh
+        working-directory: android
+        env:
+          RTD_CHECKOUT_HELPER: ${{ runner.temp }}\checkout-helper-proof\rtd-checkout-helper.exe
+        run: |
+          ./gradlew :desktop:run --console=plain --no-daemon `
+            "--args=--verify in-app-checkout-proof $env:RUNNER_TEMP\checkout-proof"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Every screen of the purchase flow after Save (loading, reload, browser notice, thank-you, the three are-you-sure pages, the add-this-purchase page), drawn by Windows itself.
+      # A headless renderer frame, not a window capture, and it enables nothing.
+      - name: Render the post-purchase screen on Windows
+        if: ${{ inputs.checkout_proof }}
+        shell: pwsh
+        working-directory: android
+        run: |
+          ./gradlew :desktop:run --console=plain --no-daemon `
+            "--args=--verify render-post-purchase $env:RUNNER_TEMP\checkout-proof"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload the payment window picture
+        if: ${{ always() && inputs.checkout_proof }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-checkout-proof
+          path: ${{ runner.temp }}/checkout-proof/*
           if-no-files-found: warn
 
       - name: Upload the click-test screenshots

@@ -29,6 +29,12 @@ on:
       update_sig:
         description: "Optional: linuxSig for that AppImage, made on the release Mac"
         default: ""
+      # The in-app payment window (owner 2026-12-01). Creates ONE real, unpaid Stripe Checkout session with the placeholder address
+      # proof-checkout@example.com, opens it in the app's own WebKitGTK window on a virtual screen and photographs it.
+      checkout_proof:
+        description: "Open one real unpaid Stripe Checkout page in the app's own window and photograph it"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -67,6 +73,29 @@ jobs:
           curl -sSL -o appimagetool "$APPIMAGETOOL_URL"
           echo "$APPIMAGETOOL_SHA256  appimagetool" | sha256sum -c -
           chmod +x appimagetool
+
+      # THE PAYMENT WINDOW'S HELPER (owner 2026-12-01): a small Rust program (android/desktop/checkout-helper, wry + tao) hosting the
+      # WebKitGTK window and checking every navigation. Built with --locked from the committed Cargo.lock and a PINNED Rust, tested,
+      # and staged into resources/linux BEFORE the app folder is built, so it ships inside the AppImage under lib/app/resources.
+      # libwebkit2gtk-4.1 itself is NOT bundled (it is large): a machine without it reaches the browser fallback.
+      - name: Build the payment window helper
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev pkg-config
+          rustup toolchain install 1.85.0 --profile minimal
+          rustup default 1.85.0
+          rustc --version
+          test -f android/desktop/checkout-helper/Cargo.lock || { echo "android/desktop/checkout-helper/Cargo.lock is not committed. Generate it once with Rust 1.85.0 (resolver 3 in the manifest) and commit it. Every build and test below runs with --locked, so only the committed lock is used."; exit 1; }
+          cd android/desktop/checkout-helper
+          cargo test --locked --release
+          cargo build --locked --release
+          mkdir -p ../resources/linux
+          install -m 0755 target/release/rtd-checkout-helper ../resources/linux/rtd-checkout-helper
+          ls -l ../resources/linux/rtd-checkout-helper
+          # Every library it needs must resolve on this machine; the proof below is what shows it also WORKS.
+          ldd ../resources/linux/rtd-checkout-helper | tee /tmp/helper-ldd.txt
+          ! grep -q "not found" /tmp/helper-ldd.txt
 
       - name: Desktop tests
         working-directory: android
@@ -240,6 +269,59 @@ jobs:
           cat shots/notifications.log
           grep -q "Reveal the Dream" shots/notifications.log || { echo "no notification reached the daemon"; exit 1; }
           grep -q "_NET_WM_STATE_ABOVE" shots/windows.txt || { echo "no window asked to stay on top"; exit 1; }
+
+      # THE IN-APP PAYMENT WINDOW, on a real Linux machine (owner 2026-12-01). Two questions, kept apart: (1) is the helper inside the PACKED
+      # app, executable, where the app looks for it (lib/app/resources); (2) does WebKitGTK load a real Stripe Checkout page, judged from the
+      # SOURCE checkout by the verify harness through the same HelperPresenter the app uses. The helper reports a real page_loaded event, and
+      # the PNG is a second check a person has to look at.
+      - name: The packed app carries the payment window helper
+        if: ${{ inputs.checkout_proof }}
+        run: |
+          set -euo pipefail
+          app=android/desktop/build/compose/binaries/main/app/reveal-the-dream
+          helper=$(find "$app" -name rtd-checkout-helper -type f | head -1)
+          test -n "$helper" || { echo "the packed app has no rtd-checkout-helper"; exit 1; }
+          echo "packed helper: $helper"
+          test -x "$helper" || { echo "the packed helper lost its executable bit"; exit 1; }
+          case "$helper" in */lib/app/resources/rtd-checkout-helper) ;; *) echo "the helper is not in lib/app/resources, where the app looks for it"; exit 1;; esac
+
+      # TLS TRUST, said out loud (from the Still Dock app, 2026-12-01): Ubuntu 24.04 with a current ca-certificates can lack the old DigiCert
+      # EV root that api.stripe.com chains to, and WebKitGTK then loads the page but never starts Stripe's payment fields. Log the facts so a
+      # blank payment area on the photograph can be told from a bug in the helper. Nothing here changes the trust store.
+      - name: What this machine's certificate store says about Stripe
+        if: ${{ inputs.checkout_proof }}
+        run: |
+          dpkg -l ca-certificates | tail -1
+          for h in checkout.stripe.com js.stripe.com api.stripe.com; do
+            echo "== $h"
+            openssl s_client -connect "$h:443" -servername "$h" -verify_return_error -verify_hostname "$h" </dev/null 2>&1 | grep -E "Verify return code|verify error|Verification" || true
+          done
+
+      - name: Open one real unpaid Stripe Checkout page in the app's window and photograph it
+        if: ${{ inputs.checkout_proof }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libwebkit2gtk-4.1-0 xdotool imagemagick
+          mkdir -p shots/checkout-proof
+          export RTD_CHECKOUT_HELPER="$PWD/android/desktop/resources/linux/rtd-checkout-helper"
+          (cd android && xvfb-run -a -s "-screen 0 1600x1000x24" ./gradlew :desktop:run --no-daemon --console=plain -q \
+            "--args=--verify in-app-checkout-proof $PWD/../shots/checkout-proof" 2>&1 | tee ../shots/checkout-proof/proof.log | grep VERIFY_)
+          grep -q 'VERIFY_OK: in-app-checkout-proof' shots/checkout-proof/proof.log
+          # The helper's own read-only field check must have said yes (Linux only), and the harness requires it:
+          grep -q 'VERIFY_CHECKOUT_FIELDS: ok' shots/checkout-proof/proof.log
+          # A PERSON must still open shots/checkout-proof/checkout-window.png: the card number, expiry and security code fields (or Link or
+          # wallet buttons) must be visible. A page with an empty payment area is a failed proof even though every line above passed.
+
+      # Every screen of the purchase flow after Save (loading, reload, browser notice, thank-you, the three are-you-sure pages, the add-this-purchase page), drawn by this machine. A headless renderer frame, not a window capture.
+      - name: Render the post-purchase screen on Linux
+        if: ${{ inputs.checkout_proof }}
+        run: |
+          set -euo pipefail
+          mkdir -p shots/checkout-proof
+          (cd android && xvfb-run -a ./gradlew :desktop:run --no-daemon --console=plain -q \
+            "--args=--verify render-post-purchase $PWD/../shots/checkout-proof" 2>&1 | grep VERIFY_)
+          test "$(ls shots/checkout-proof/checkout-*.png | wc -l)" -ge 10   # loading, reload, browser notice, three thank-you states, three are-you-sure pages, the add-this-purchase page
 
       - name: The in-app update replaces the AppImage and relaunches it
         if: ${{ inputs.update_run != '' }}
