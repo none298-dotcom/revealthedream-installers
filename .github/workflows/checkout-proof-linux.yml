@@ -1,0 +1,193 @@
+name: Checkout proof (Linux, lean)
+
+# Only what the in-app checkout needs, so a run takes minutes and not a quarter of an hour: no fonts, no tray, no showcase, no AppImage, no update
+# steps. Builds the payment window helper and the Stripe trust module(s), then runs the verify harness against the SOURCE checkout on ONE virtual
+# screen. Nothing is signed, published or uploaded anywhere except the artifact. Keep the older build-and-verify-linux.yml for the full picture.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Private repo branch, tag or SHA to prove"
+        default: "main"
+        required: true
+      runner:
+        description: "Runner image (the Stripe certificate chain behaves differently on 22.04 and 24.04)"
+        type: choice
+        options:
+          - ubuntu-24.04
+          - ubuntu-22.04
+        default: ubuntu-24.04
+      variant_b:
+        description: "Also run the proof with trust module variant B (static type, no process gate)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  proof:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 25
+    env:
+      DISPLAY: ":99"
+      RTD_OUT: ${{ github.workspace }}/shots/checkout-proof
+    steps:
+      - name: Check out the PRIVATE source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/revealthedream
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Gradle with a read-write cache
+        uses: gradle/actions/setup-gradle@748248ddd2a24f49513d8f472f81c3a07d4d50e1 # v4.4.4
+        with:
+          cache-read-only: false
+
+      - name: Tools, the WebKit libraries, and a browser that is already on the runner
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb imagemagick xdotool x11-utils gdb openssl ca-certificates \
+            libwebkit2gtk-4.1-dev libwebkit2gtk-4.1-0 libgtk-3-dev libgtk-3-0 libsoup-3.0-dev libsoup-3.0-0 libglib2.0-dev pkg-config
+          dpkg -l libwebkit2gtk-4.1-0 libgtk-3-0 libsoup-3.0-0 ca-certificates | tail -4
+          cat /etc/os-release | head -2
+          Xvfb :99 -screen 0 1600x1000x24 >/tmp/xvfb.log 2>&1 &
+          sleep 2
+          xdpyinfo -display :99 | head -3
+
+      - name: Pinned Rust
+        run: |
+          rustup toolchain install 1.85.0 --profile minimal
+          rustup default 1.85.0
+          rustc --version
+
+      - name: Cargo cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            android/desktop/checkout-helper/target
+          key: cargo-helper-${{ inputs.runner }}-${{ hashFiles('android/desktop/checkout-helper/Cargo.lock') }}
+
+      - name: Build the payment window helper and the trust modules
+        run: |
+          set -euo pipefail
+          test -f android/desktop/checkout-helper/Cargo.lock
+          cd android/desktop/checkout-helper
+          cargo test --locked --release
+          cargo build --locked --release
+          res=../resources/linux
+          mkdir -p "$res" /tmp/varB
+          install -m 0755 target/release/rtd-checkout-helper "$res/rtd-checkout-helper"
+          (cd trust && cc -Wall -Wextra -o /tmp/rtdtrust_test rtdstripetrust_test.c && /tmp/rtdtrust_test)
+          echo "74:31:E5:F4:C3:C1:CE:46:90:77:4F:0B:61:E0:54:40:88:3B:A9:A0:1E:D0:0B:A6:AB:D7:80:6E:D3:B1:18:CF" | tr -d ':' | tr 'A-F' 'a-f' > /tmp/want-fp
+          openssl x509 -in trust/digicert-high-assurance-ev-root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f' | diff - /tmp/want-fp
+          gcc -O2 -Wall -Wextra -Werror -shared -fPIC -Wl,-z,nodelete -o "$res/librtdstripetrust.so" trust/rtdstripetrust.c $(pkg-config --cflags --libs gio-2.0)
+          install -m 0644 trust/digicert-high-assurance-ev-root.pem "$res/digicert-high-assurance-ev-root.pem"
+          if [ -f trust/rtdstripetrust_static.c ]; then
+            gcc -O2 -Wall -Wextra -Werror -shared -fPIC -Itrust -o /tmp/varB/librtdstripetrust.so trust/rtdstripetrust_static.c $(pkg-config --cflags --libs gio-2.0)
+          fi
+          ls -l "$res"
+
+      - name: Proof 1, one real unpaid Stripe Checkout page in the app's window (shipped trust module)
+        id: proof1
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          mkdir -p "$RTD_OUT"
+          export RTD_CHECKOUT_HELPER="$PWD/android/desktop/resources/linux/rtd-checkout-helper"
+          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify in-app-checkout-proof $RTD_OUT" 2>&1 | tee "$RTD_OUT/proof.log" | grep -E "VERIFY_") || true
+          grep -q 'VERIFY_OK: in-app-checkout-proof' "$RTD_OUT/proof.log"
+
+      - name: Proof 1b, the same page with trust module variant B
+        id: proof1b
+        if: ${{ always() && inputs.variant_b }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          test -f /tmp/varB/librtdstripetrust.so || { echo "no variant B in this source"; exit 0; }
+          d=/tmp/variantB; rm -rf "$d"; mkdir -p "$d" "$RTD_OUT-variant-b"
+          res="$PWD/android/desktop/resources/linux"
+          cp "$res/rtd-checkout-helper" "$res/digicert-high-assurance-ev-root.pem" "$d/"; cp /tmp/varB/librtdstripetrust.so "$d/"
+          export RTD_CHECKOUT_HELPER="$d/rtd-checkout-helper"
+          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify in-app-checkout-proof $RTD_OUT-variant-b" 2>&1 | tee "$RTD_OUT-variant-b/proof.log" | grep -E "VERIFY_") || true
+          grep -q 'VERIFY_OK: in-app-checkout-proof' "$RTD_OUT-variant-b/proof.log"
+
+      - name: Proof 2, every purchase screen drawn on this system
+        id: proof2
+        if: ${{ always() }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          mkdir -p "$RTD_OUT"
+          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify render-post-purchase $RTD_OUT" 2>&1 | grep -E "VERIFY_")
+
+      - name: Proof 3, a real claim enables the app (secrets, never printed)
+        id: proof3
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          RTD_PROOF_CLAIM_ID: ${{ secrets.RTD_PROOF_CLAIM_ID }}
+          RTD_PROOF_ATTEMPT_ID: ${{ secrets.RTD_PROOF_ATTEMPT_ID }}
+          RTD_VERIFY_PHOTO: ${{ github.workspace }}/site/assets/demo/steps-4-5.jpg
+        run: |
+          set -uo pipefail
+          test -n "${RTD_PROOF_CLAIM_ID:-}" && test -n "${RTD_PROOF_ATTEMPT_ID:-}" || { echo "the repository secrets RTD_PROOF_CLAIM_ID and RTD_PROOF_ATTEMPT_ID are not set"; exit 1; }
+          export REVEAL_DESKTOP_DATA_DIR="$RUNNER_TEMP/claimed-data"
+          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify claimed-app-proof $RTD_OUT" 2>&1 | grep -E "VERIFY_")
+
+      - name: Proof 4, the browser opens in front and the app keeps watching (when the source has it)
+        id: proof4
+        if: ${{ always() }}
+        continue-on-error: true
+        env:
+          RTD_PROOF_CLAIM_ID: ${{ secrets.RTD_PROOF_CLAIM_ID }}
+          RTD_PROOF_ATTEMPT_ID: ${{ secrets.RTD_PROOF_ATTEMPT_ID }}
+          RTD_VERIFY_PHOTO: ${{ github.workspace }}/site/assets/demo/steps-4-5.jpg
+        run: |
+          set -uo pipefail
+          grep -q '"browser-fallback-proof"' android/desktop/src/verify/kotlin/com/revealthedream/desktop/Verify.kt || { echo "this source has no browser-fallback-proof yet"; exit 0; }
+          which google-chrome || true
+          xdg-settings set default-web-browser google-chrome.desktop 2>&1 || true
+          mkdir -p "$HOME/.config/google-chrome" && touch "$HOME/.config/google-chrome/First Run"
+          export REVEAL_DESKTOP_DATA_DIR="$RUNNER_TEMP/fallback-data"
+          mkdir -p "$RTD_OUT/browser-fallback"
+          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify browser-fallback-proof $RTD_OUT/browser-fallback" 2>&1 | tee "$RTD_OUT/browser-fallback/proof.log" | grep -E "VERIFY_|BROWSER_")
+          grep -q 'VERIFY_OK: browser-fallback-proof' "$RTD_OUT/browser-fallback/proof.log"
+
+      - name: What WebKit said about certificates
+        if: ${{ always() }}
+        run: |
+          for f in "$RTD_OUT"/helper-stderr.txt "$RTD_OUT-variant-b"/helper-stderr.txt; do
+            test -f "$f" || continue
+            echo "== $f"
+            grep -h -E 'rtd-trust|trust module|trust_not_ready|reloading the page once|preconnect|Unacceptable TLS' "$f" | head -20 || true
+          done
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: linux-checkout-proof-${{ inputs.runner }}
+          path: |
+            shots/
+          if-no-files-found: warn
+
+      - name: Fail the run when any proof failed
+        if: always()
+        run: |
+          bad=0
+          for pair in "proof1=${{ steps.proof1.outcome }}" "proof1b=${{ steps.proof1b.outcome }}" "proof2=${{ steps.proof2.outcome }}" "proof3=${{ steps.proof3.outcome }}" "proof4=${{ steps.proof4.outcome }}"; do
+            echo "$pair"
+            case "$pair" in *=failure) bad=1;; esac
+          done
+          exit $bad
