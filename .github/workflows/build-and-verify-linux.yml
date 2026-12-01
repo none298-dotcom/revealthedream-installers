@@ -119,6 +119,18 @@ jobs:
         working-directory: android
         run: ./gradlew :desktop:createDistributable --no-daemon
 
+      # Compose's resource copy DROPS the executable bit of the payment window helper (found on the Linux run, 2026-12-02: "the packed helper lost its executable
+      # bit"). Restore it BEFORE the check and BEFORE the AppImage is packed, so the packed file is right. The app also copes if the bit is ever lost again (it sets the
+      # bit, or runs a verified private copy when the folder is read-only), so this is the first line of defence and not the only one.
+      - name: The payment window helper keeps its executable bit
+        run: |
+          set -euo pipefail
+          helper="android/desktop/build/compose/binaries/main/app/Reveal the Dream/lib/app/resources/rtd-checkout-helper"
+          test -f "$helper" || { echo "the built app folder has no rtd-checkout-helper at lib/app/resources"; exit 1; }
+          chmod 0755 "$helper"
+          test -x "$helper"
+          ls -l "$helper"
+
       - name: Pack the AppImage
         id: pack
         run: |
@@ -295,6 +307,14 @@ jobs:
           echo "packed helper: $helper"
           test -x "$helper" || { echo "the packed helper lost its executable bit"; exit 1; }
           case "$helper" in */lib/app/resources/rtd-checkout-helper) ;; *) echo "the helper is not in lib/app/resources, where the app looks for it"; exit 1;; esac
+          # The FINISHED AppImage, not only the folder it was made from: unpack it and look at the helper inside.
+          rm -rf squashfs-root
+          appimage="${{ steps.pack.outputs.appimage }}"
+          (APPIMAGE_EXTRACT_AND_RUN=1 "./$appimage" --appimage-extract > /dev/null)
+          inside=$(find squashfs-root -name rtd-checkout-helper -type f | head -1)
+          test -n "$inside" || { echo "the finished AppImage has no rtd-checkout-helper"; exit 1; }
+          test -x "$inside" || { echo "the helper inside the finished AppImage is not executable"; exit 1; }
+          echo "helper inside the AppImage: $inside"
 
       # TLS TRUST, said out loud (from the Still Dock app, 2026-12-01): Ubuntu 24.04 with a current ca-certificates can lack the old DigiCert
       # EV root that api.stripe.com chains to, and WebKitGTK then loads the page but never starts Stripe's payment fields. Log the facts so a
