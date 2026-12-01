@@ -1570,6 +1570,25 @@ jobs:
             "--args=--verify render-post-purchase $env:RUNNER_TEMP\checkout-proof"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # A REAL claim, a $0 purchase made once with a 100% code (no card, nothing charged). The app's own client redeems it against the real server, the
+      # app's own stores keep the session, and the screens that show features are drawn from the entitlement that was written. The ids are repository secrets
+      # and are never printed (the harness prints fixed words only). The same claim may be redeemed again on every run. Fails with a plain message when the
+      # secrets are missing or redeem does not answer 200.
+      - name: A real claim enables this app and every paid feature shows as available
+        if: ${{ inputs.checkout_proof }}
+        shell: pwsh
+        working-directory: android
+        env:
+          RTD_PROOF_CLAIM_ID: ${{ secrets.RTD_PROOF_CLAIM_ID }}
+          RTD_PROOF_ATTEMPT_ID: ${{ secrets.RTD_PROOF_ATTEMPT_ID }}
+          RTD_VERIFY_PHOTO: ${{ github.workspace }}\site\assets\demo\steps-4-5.jpg
+          REVEAL_DESKTOP_DATA_DIR: ${{ runner.temp }}\claimed-data
+        run: |
+          if (-not $env:RTD_PROOF_CLAIM_ID -or -not $env:RTD_PROOF_ATTEMPT_ID) { Write-Error "The repository secrets RTD_PROOF_CLAIM_ID and RTD_PROOF_ATTEMPT_ID are not set, so no real claim can be proven."; exit 1 }
+          ./gradlew :desktop:run --console=plain --no-daemon `
+            "--args=--verify claimed-app-proof $env:RUNNER_TEMP\checkout-proof"
+          if ($LASTEXITCODE -ne 0) { Write-Error "The claimed-app proof failed. The step output above says why (redeem answer, or a feature that did not show as enabled)."; exit $LASTEXITCODE }
+
       - name: Upload the payment window picture
         if: ${{ always() && inputs.checkout_proof }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
