@@ -93,6 +93,14 @@ jobs:
           mkdir -p ../resources/linux
           install -m 0755 target/release/rtd-checkout-helper ../resources/linux/rtd-checkout-helper
           ls -l ../resources/linux/rtd-checkout-helper
+          # The Stripe-only trust module (trust/rtdstripetrust.c): one public root, Stripe hosts only. Ubuntu 24.04 dropped DigiCert's old
+          # High Assurance EV root, which api.stripe.com chains to, so WebKit's TLS layer rejects it. This is NOT a switch that skips checks.
+          (cd trust && cc -Wall -Wextra -o /tmp/rtdtrust_test rtdstripetrust_test.c && /tmp/rtdtrust_test)
+          echo "74:31:E5:F4:C3:C1:CE:46:90:77:4F:0B:61:E0:54:40:88:3B:A9:A0:1E:D0:0B:A6:AB:D7:80:6E:D3:B1:18:CF" | tr -d ':' | tr 'A-F' 'a-f' > /tmp/want-fp
+          openssl x509 -in trust/digicert-high-assurance-ev-root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f' | diff - /tmp/want-fp
+          gcc -O2 -Wall -Wextra -Werror -shared -fPIC -o ../resources/linux/librtdstripetrust.so trust/rtdstripetrust.c $(pkg-config --cflags --libs gio-2.0)
+          install -m 0644 trust/digicert-high-assurance-ev-root.pem ../resources/linux/digicert-high-assurance-ev-root.pem
+          ls -l ../resources/linux/
           # Every library it needs must resolve on this machine; the proof below is what shows it also WORKS.
           ldd ../resources/linux/rtd-checkout-helper | tee /tmp/helper-ldd.txt
           ! grep -q "not found" /tmp/helper-ldd.txt
@@ -129,6 +137,7 @@ jobs:
           test -f "$helper" || { echo "the built app folder has no rtd-checkout-helper at lib/app/resources"; exit 1; }
           chmod 0755 "$helper"
           test -x "$helper"
+          for f in librtdstripetrust.so digicert-high-assurance-ev-root.pem; do test -f "$(dirname "$helper")/$f" || { echo "the built app folder has no $f beside the helper"; exit 1; }; done
           ls -l "$helper"
 
       - name: Pack the AppImage
@@ -306,6 +315,7 @@ jobs:
           test -n "$helper" || { echo "the packed app has no rtd-checkout-helper"; exit 1; }
           echo "packed helper: $helper"
           test -x "$helper" || { echo "the packed helper lost its executable bit"; exit 1; }
+          for f in librtdstripetrust.so digicert-high-assurance-ev-root.pem; do test -f "$(dirname "$helper")/$f" || { echo "the packed app has no $f beside the helper"; exit 1; }; done
           case "$helper" in */lib/app/resources/rtd-checkout-helper) ;; *) echo "the helper is not in lib/app/resources, where the app looks for it"; exit 1;; esac
           # The FINISHED AppImage, not only the folder it was made from: unpack it and look at the helper inside.
           rm -rf squashfs-root
@@ -348,6 +358,9 @@ jobs:
           }
           # The helper's own read-only field check must have said yes (Linux only), and the harness requires it:
           grep -q 'VERIFY_CHECKOUT_FIELDS: ok' shots/checkout-proof/proof.log
+          # The Stripe trust module must have installed, and WebKit must no longer reject api.stripe.com.
+          grep -q 'rtd-trust: installed for Stripe hosts' shots/checkout-proof/helper-stderr.txt || { echo "the Stripe trust module did not install"; cat shots/checkout-proof/helper-stderr.txt; exit 1; }
+          if grep -q 'Unacceptable TLS certificate' shots/checkout-proof/helper-stderr.txt; then echo "WebKit still rejected a certificate:"; grep 'Unacceptable TLS certificate' shots/checkout-proof/helper-stderr.txt; exit 1; fi
           # A PERSON must still open shots/checkout-proof/checkout-window.png: the card number, expiry and security code fields (or Link or
           # wallet buttons) must be visible. A page with an empty payment area is a failed proof even though every line above passed.
 
