@@ -364,6 +364,7 @@ jobs:
           # The Stripe trust module must have installed, and WebKit must no longer reject api.stripe.com.
           grep -q 'rtd-trust: installed for Stripe hosts' shots/checkout-proof/helper-stderr.txt || { echo "the Stripe trust module did not install"; cat shots/checkout-proof/helper-stderr.txt; exit 1; }
           if grep -q 'Unacceptable TLS certificate' shots/checkout-proof/helper-stderr.txt; then echo "WebKit still rejected a certificate:"; grep 'Unacceptable TLS certificate' shots/checkout-proof/helper-stderr.txt; exit 1; fi
+          grep -h 'trust module ready\|trust_not_ready\|reloading the page once\|Successfully preconnected' shots/checkout-proof/helper-stderr.txt | head -8 || true
           # A PERSON must still open shots/checkout-proof/checkout-window.png: the card number, expiry and security code fields (or Link or
           # wallet buttons) must be visible. A page with an empty payment area is a failed proof even though every line above passed.
 
@@ -397,6 +398,7 @@ jobs:
               echo "ok line:     $(grep -c 'VERIFY_OK: in-app-checkout-proof' "$out/proof.log")"
               echo "installed:   $(grep -c 'rtd-trust.*installed' "$err" 2>/dev/null) $(grep -h 'rtd-trust' "$err" 2>/dev/null | head -6 | tr '\n' '|')"
               echo "rejected:    $(grep -c 'Unacceptable TLS certificate' "$err" 2>/dev/null)"
+              echo "hand-off:    $(grep -h 'trust module ready\|trust_not_ready\|reloading the page once' "$err" 2>/dev/null | head -3 | tr '\n' '|')"
               echo "preconnect:  $(grep -c 'Successfully preconnected' "$err" 2>/dev/null)"
               echo "crash (139): $(grep -c 'exit code 139' "$out/proof.log")"
               grep -h 'VERIFY_CHECKOUT_PICTURE\|VERIFY_FAIL' "$out/proof.log" | head -3
