@@ -90,7 +90,8 @@ jobs:
           test -f android/desktop/checkout-helper/Cargo.lock
           cd android/desktop/checkout-helper
           cargo test --locked --release
-          cargo build --locked --release
+          # The proof build ONLY: --features diagnostic adds a one-shot report of what the page looked like to the fields check (helper: diag lines).
+          cargo build --locked --release --features diagnostic
           res=../resources/linux
           mkdir -p "$res" /tmp/varB
           install -m 0755 target/release/rtd-checkout-helper "$res/rtd-checkout-helper"
