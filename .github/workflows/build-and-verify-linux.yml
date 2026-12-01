@@ -101,7 +101,18 @@ jobs:
         working-directory: android
         run: |
           ./gradlew :desktop:test --no-daemon -q || {
-            grep -h -o 'failure message="[^"]*' desktop/build/test-results/test/*.xml | cut -c1-400
+            # Name the failing test, not only its message: class, test name, the message, and the first frames of its stack.
+            python3 - <<'PY'
+          import glob, html, re, xml.etree.ElementTree as ET
+          for path in sorted(glob.glob("desktop/build/test-results/test/*.xml")):
+              for case in ET.parse(path).getroot().iter("testcase"):
+                  for fail in list(case.findall("failure")) + list(case.findall("error")):
+                      print("FAILED TEST: %s > %s" % (case.get("classname"), case.get("name")))
+                      print("  message: " + html.unescape((fail.get("message") or "")).replace("\n", " ")[:600])
+                      frames = [ln.strip() for ln in (fail.text or "").splitlines() if ln.strip()][:7]
+                      for ln in frames:
+                          print("    " + ln[:220])
+          PY
             exit 1; }
 
       - name: Build the app folder
@@ -322,6 +333,22 @@ jobs:
           (cd android && xvfb-run -a ./gradlew :desktop:run --no-daemon --console=plain -q \
             "--args=--verify render-post-purchase $PWD/../shots/checkout-proof" 2>&1 | grep VERIFY_)
           test "$(ls shots/checkout-proof/checkout-*.png | wc -l)" -ge 10   # loading, reload, browser notice, three thank-you states, three are-you-sure pages, the add-this-purchase page
+
+      # A REAL claim, a $0 purchase made once with a 100% code (no card, nothing charged), redeemed by the app's own client against the real server; the
+      # screens that show features are drawn from the entitlement that was written. The ids are repository secrets and are never printed.
+      - name: A real claim enables this app and every paid feature shows as available
+        if: ${{ inputs.checkout_proof }}
+        env:
+          RTD_PROOF_CLAIM_ID: ${{ secrets.RTD_PROOF_CLAIM_ID }}
+          RTD_PROOF_ATTEMPT_ID: ${{ secrets.RTD_PROOF_ATTEMPT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "${RTD_PROOF_CLAIM_ID:-}" -a -n "${RTD_PROOF_ATTEMPT_ID:-}" || { echo "The repository secrets RTD_PROOF_CLAIM_ID and RTD_PROOF_ATTEMPT_ID are not set, so no real claim can be proven."; exit 1; }
+          mkdir -p shots/checkout-proof
+          (cd android && REVEAL_DESKTOP_DATA_DIR="$RUNNER_TEMP/claimed-data" RTD_VERIFY_PHOTO="$GITHUB_WORKSPACE/site/assets/demo/steps-4-5.jpg" \
+            xvfb-run -a ./gradlew :desktop:run --no-daemon --console=plain -q "--args=--verify claimed-app-proof $PWD/../shots/checkout-proof" 2>&1 | tee ../shots/checkout-proof/claimed.log | grep -E "VERIFY_|rror") \
+            || { echo "The claimed-app proof failed; the lines above say why (redeem answer, or a feature that did not show as enabled)."; exit 1; }
+          grep -q 'VERIFY_OK: claimed-app-proof' shots/checkout-proof/claimed.log
 
       # A REAL claim, a $0 purchase made once with a 100% code (no card, nothing charged), redeemed by the app's own client against the real server; the
       # screens that show features are drawn from the entitlement that was written. The ids are repository secrets and are never printed.
