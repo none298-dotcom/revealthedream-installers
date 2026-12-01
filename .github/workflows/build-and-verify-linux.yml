@@ -333,12 +333,19 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb libwebkit2gtk-4.1-0 xdotool imagemagick
+          sudo apt-get install -y -qq xvfb libwebkit2gtk-4.1-0 libgtk-3-0 libsoup-3.0-0 ca-certificates openssl xdotool imagemagick
+          dpkg -l libwebkit2gtk-4.1-0 libgtk-3-0 ca-certificates | tail -3
           mkdir -p shots/checkout-proof
           export RTD_CHECKOUT_HELPER="$PWD/android/desktop/resources/linux/rtd-checkout-helper"
           (cd android && xvfb-run -a -s "-screen 0 1600x1000x24" ./gradlew :desktop:run --no-daemon --console=plain -q \
             "--args=--verify in-app-checkout-proof $PWD/../shots/checkout-proof" 2>&1 | tee ../shots/checkout-proof/proof.log | grep VERIFY_)
-          grep -q 'VERIFY_OK: in-app-checkout-proof' shots/checkout-proof/proof.log
+          grep -q 'VERIFY_OK: in-app-checkout-proof' shots/checkout-proof/proof.log || {
+            echo "::group::in-app-checkout-proof failed: full log, helper stderr"
+            tail -n 120 shots/checkout-proof/proof.log || true
+            cat shots/checkout-proof/helper-stderr.txt 2>/dev/null || echo "(no helper stderr file)"
+            echo "::endgroup::"
+            exit 1
+          }
           # The helper's own read-only field check must have said yes (Linux only), and the harness requires it:
           grep -q 'VERIFY_CHECKOUT_FIELDS: ok' shots/checkout-proof/proof.log
           # A PERSON must still open shots/checkout-proof/checkout-window.png: the card number, expiry and security code fields (or Link or
