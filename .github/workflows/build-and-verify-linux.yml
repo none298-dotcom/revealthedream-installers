@@ -98,7 +98,9 @@ jobs:
           (cd trust && cc -Wall -Wextra -o /tmp/rtdtrust_test rtdstripetrust_test.c && /tmp/rtdtrust_test)
           echo "74:31:E5:F4:C3:C1:CE:46:90:77:4F:0B:61:E0:54:40:88:3B:A9:A0:1E:D0:0B:A6:AB:D7:80:6E:D3:B1:18:CF" | tr -d ':' | tr 'A-F' 'a-f' > /tmp/want-fp
           openssl x509 -in trust/digicert-high-assurance-ev-root.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr 'A-F' 'a-f' | diff - /tmp/want-fp
-          gcc -O2 -Wall -Wextra -Werror -shared -fPIC -o ../resources/linux/librtdstripetrust.so trust/rtdstripetrust.c $(pkg-config --cflags --libs gio-2.0)
+          gcc -O2 -Wall -Wextra -Werror -shared -fPIC -Wl,-z,nodelete -o ../resources/linux/librtdstripetrust.so trust/rtdstripetrust.c $(pkg-config --cflags --libs gio-2.0)
+          # Never unmapped while a type from it lives; only WebKit's network process activates it (the helper and web process stay idle).
+          readelf -d ../resources/linux/librtdstripetrust.so | grep -i -E 'NODELETE|FLAGS' | grep -q -i nodelete || { echo "the trust module is not marked nodelete"; exit 1; }
           install -m 0644 trust/digicert-high-assurance-ev-root.pem ../resources/linux/digicert-high-assurance-ev-root.pem
           ls -l ../resources/linux/
           # Every library it needs must resolve on this machine; the proof below is what shows it also WORKS.
@@ -343,7 +345,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb libwebkit2gtk-4.1-0 libgtk-3-0 libsoup-3.0-0 ca-certificates openssl xdotool imagemagick
+          sudo apt-get install -y -qq xvfb libwebkit2gtk-4.1-0 libgtk-3-0 libsoup-3.0-0 ca-certificates openssl xdotool imagemagick gdb libc6-dbg
           dpkg -l libwebkit2gtk-4.1-0 libgtk-3-0 ca-certificates | tail -3
           mkdir -p shots/checkout-proof
           export RTD_CHECKOUT_HELPER="$PWD/android/desktop/resources/linux/rtd-checkout-helper"
@@ -353,6 +355,7 @@ jobs:
             echo "::group::in-app-checkout-proof failed: full log, helper stderr"
             tail -n 120 shots/checkout-proof/proof.log || true
             cat shots/checkout-proof/helper-stderr.txt 2>/dev/null || echo "(no helper stderr file)"
+            test -f shots/checkout-proof/helper-gdb.txt && { echo '--- gdb backtrace of a direct run'; grep -E '^#[0-9]|SIGSEGV|SIGABRT|rtd-trust|exited' shots/checkout-proof/helper-gdb.txt | head -80; }
             echo "::endgroup::"
             exit 1
           }
