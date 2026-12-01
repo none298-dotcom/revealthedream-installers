@@ -28,6 +28,11 @@ jobs:
           ref: ${{ inputs.ref }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
+          # The private repository is several GB (design/ alone is 5.7 GB) and the proofs read three folders: checking out all of it took 3 to 8 minutes.
+          sparse-checkout: |
+            android
+            tools
+            site/assets/demo
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
@@ -84,6 +89,18 @@ jobs:
           $pv = $keys | ForEach-Object { (Get-ItemProperty -Path $_ -Name pv -ErrorAction SilentlyContinue).pv } | Where-Object { $_ } | Select-Object -First 1
           if (-not $pv) { Write-Error "WebView2 is still missing after the bootstrapper ran."; exit 1 }
 
+      # Edge opens a Welcome screen on first run, which covers the local test page the browser-fallback proof photographs. The policy and the flags
+      # both say "no first run", and Edge is started once with the default profile so the app's later browse call opens a tab in it.
+      - name: Quiet Edge's first run
+        shell: pwsh
+        run: |
+          $k = "HKLM:\SOFTWARE\Policies\Microsoft\Edge"
+          New-Item -Path $k -Force | Out-Null
+          Set-ItemProperty -Path $k -Name HideFirstRunExperience -Value 1 -Type DWord
+          Set-ItemProperty -Path $k -Name DefaultBrowserSettingEnabled -Value 0 -Type DWord
+          Start-Process msedge -ArgumentList "--no-first-run","--no-default-browser-check","about:blank"
+          Start-Sleep -Seconds 6
+
       - name: Proof 1, one real unpaid Stripe Checkout page in the app's window
         id: proof1
         continue-on-error: true
@@ -93,7 +110,7 @@ jobs:
           RTD_CHECKOUT_HELPER: ${{ runner.temp }}\helper\rtd-checkout-helper.exe
         run: |
           New-Item -ItemType Directory -Force $env:RTD_OUT | Out-Null
-          ./gradlew :desktop:run --console=plain "--args=--verify in-app-checkout-proof $env:RTD_OUT"
+          ./gradlew --build-cache :desktop:run --console=plain "--args=--verify in-app-checkout-proof $env:RTD_OUT"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Proof 2, every purchase screen drawn by Windows
@@ -104,7 +121,7 @@ jobs:
         working-directory: android
         run: |
           New-Item -ItemType Directory -Force $env:RTD_OUT | Out-Null
-          ./gradlew :desktop:run --console=plain "--args=--verify render-post-purchase $env:RTD_OUT"
+          ./gradlew --build-cache :desktop:run --console=plain "--args=--verify render-post-purchase $env:RTD_OUT"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Proof 3, a real claim enables the app (secrets, never printed)
@@ -120,7 +137,7 @@ jobs:
           REVEAL_DESKTOP_DATA_DIR: ${{ runner.temp }}\claimed-data
         run: |
           if (-not $env:RTD_PROOF_CLAIM_ID -or -not $env:RTD_PROOF_ATTEMPT_ID) { Write-Error "The repository secrets RTD_PROOF_CLAIM_ID and RTD_PROOF_ATTEMPT_ID are not set."; exit 1 }
-          ./gradlew :desktop:run --console=plain "--args=--verify claimed-app-proof $env:RTD_OUT"
+          ./gradlew --build-cache :desktop:run --console=plain "--args=--verify claimed-app-proof $env:RTD_OUT"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Proof 4, the browser opens in front and the app keeps watching (when the source has it)
@@ -138,7 +155,7 @@ jobs:
           if (-not (Select-String -Path "desktop\src\verify\kotlin\com\revealthedream\desktop\Verify.kt" -Pattern '"browser-fallback-proof"' -Quiet)) { Write-Host "this source has no browser-fallback-proof yet"; exit 0 }
           $out = Join-Path $env:RTD_OUT "browser-fallback"
           New-Item -ItemType Directory -Force $out | Out-Null
-          ./gradlew :desktop:run --console=plain "--args=--verify browser-fallback-proof $out"
+          ./gradlew --build-cache :desktop:run --console=plain "--args=--verify browser-fallback-proof $out"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload the proof pictures and logs

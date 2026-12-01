@@ -41,6 +41,11 @@ jobs:
           ref: ${{ inputs.ref }}
           token: ${{ secrets.PRIVATE_REPO_TOKEN }}
           persist-credentials: false
+          # The private repository is several GB (design/ alone is 5.7 GB) and the proofs read three folders: checking out all of it took 3 to 8 minutes.
+          sparse-checkout: |
+            android
+            tools
+            site/assets/demo
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
@@ -106,7 +111,7 @@ jobs:
           set -uo pipefail
           mkdir -p "$RTD_OUT"
           export RTD_CHECKOUT_HELPER="$PWD/android/desktop/resources/linux/rtd-checkout-helper"
-          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify in-app-checkout-proof $RTD_OUT" 2>&1 | tee "$RTD_OUT/proof.log" | grep -E "VERIFY_") || true
+          (cd android && ./gradlew --build-cache :desktop:run --console=plain -q "--args=--verify in-app-checkout-proof $RTD_OUT" 2>&1 | tee "$RTD_OUT/proof.log" | grep -E "VERIFY_") || true
           grep -q 'VERIFY_OK: in-app-checkout-proof' "$RTD_OUT/proof.log"
 
       - name: Proof 1b, the same page with trust module variant B
@@ -120,7 +125,7 @@ jobs:
           res="$PWD/android/desktop/resources/linux"
           cp "$res/rtd-checkout-helper" "$res/digicert-high-assurance-ev-root.pem" "$d/"; cp /tmp/varB/librtdstripetrust.so "$d/"
           export RTD_CHECKOUT_HELPER="$d/rtd-checkout-helper"
-          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify in-app-checkout-proof $RTD_OUT-variant-b" 2>&1 | tee "$RTD_OUT-variant-b/proof.log" | grep -E "VERIFY_") || true
+          (cd android && ./gradlew --build-cache :desktop:run --console=plain -q "--args=--verify in-app-checkout-proof $RTD_OUT-variant-b" 2>&1 | tee "$RTD_OUT-variant-b/proof.log" | grep -E "VERIFY_") || true
           grep -q 'VERIFY_OK: in-app-checkout-proof' "$RTD_OUT-variant-b/proof.log"
 
       - name: Proof 2, every purchase screen drawn on this system
@@ -130,7 +135,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p "$RTD_OUT"
-          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify render-post-purchase $RTD_OUT" 2>&1 | grep -E "VERIFY_")
+          (cd android && ./gradlew --build-cache :desktop:run --console=plain -q "--args=--verify render-post-purchase $RTD_OUT" 2>&1 | grep -E "VERIFY_")
 
       - name: Proof 3, a real claim enables the app (secrets, never printed)
         id: proof3
@@ -144,7 +149,7 @@ jobs:
           set -uo pipefail
           test -n "${RTD_PROOF_CLAIM_ID:-}" && test -n "${RTD_PROOF_ATTEMPT_ID:-}" || { echo "the repository secrets RTD_PROOF_CLAIM_ID and RTD_PROOF_ATTEMPT_ID are not set"; exit 1; }
           export REVEAL_DESKTOP_DATA_DIR="$RUNNER_TEMP/claimed-data"
-          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify claimed-app-proof $RTD_OUT" 2>&1 | grep -E "VERIFY_")
+          (cd android && ./gradlew --build-cache :desktop:run --console=plain -q "--args=--verify claimed-app-proof $RTD_OUT" 2>&1 | grep -E "VERIFY_")
 
       - name: Proof 4, the browser opens in front and the app keeps watching (when the source has it)
         id: proof4
@@ -162,7 +167,7 @@ jobs:
           mkdir -p "$HOME/.config/google-chrome" && touch "$HOME/.config/google-chrome/First Run"
           export REVEAL_DESKTOP_DATA_DIR="$RUNNER_TEMP/fallback-data"
           mkdir -p "$RTD_OUT/browser-fallback"
-          (cd android && ./gradlew :desktop:run --console=plain -q "--args=--verify browser-fallback-proof $RTD_OUT/browser-fallback" 2>&1 | tee "$RTD_OUT/browser-fallback/proof.log" | grep -E "VERIFY_|BROWSER_")
+          (cd android && ./gradlew --build-cache :desktop:run --console=plain -q "--args=--verify browser-fallback-proof $RTD_OUT/browser-fallback" 2>&1 | tee "$RTD_OUT/browser-fallback/proof.log" | grep -E "VERIFY_|BROWSER_")
           grep -q 'VERIFY_OK: browser-fallback-proof' "$RTD_OUT/browser-fallback/proof.log"
 
       - name: What WebKit said about certificates
