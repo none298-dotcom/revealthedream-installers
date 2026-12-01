@@ -367,6 +367,43 @@ jobs:
           # A PERSON must still open shots/checkout-proof/checkout-window.png: the card number, expiry and security code fields (or Link or
           # wallet buttons) must be visible. A page with an empty payment area is a failed proof even though every line above passed.
 
+      # EXPERIMENT: the same unpaid Stripe page, twice, with two shapes of the trust module. A is the shipped one (dynamic type, active only in
+      # WebKit's network process). B is the plain shape (static type, installs in every process that loads it). The summary says which one
+      # installed, whether WebKit still rejected a certificate, whether the helper crashed, and what the picture check said. Read both
+      # shots/checkout-variant-*/checkout-window.png.
+      - name: Trust module variants A and B on the same page
+        if: ${{ always() && inputs.checkout_proof }}
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          res="$PWD/android/desktop/resources/linux"
+          ls /usr/lib/x86_64-linux-gnu/webkit2gtk-4.1/ 2>&1 | head -20
+          mkdir -p /tmp/varB
+          gcc -O2 -Wall -Wextra -Werror -shared -fPIC -o /tmp/varB/librtdstripetrust.so android/desktop/checkout-helper/trust/rtdstripetrust_static.c -Iandroid/desktop/checkout-helper/trust $(pkg-config --cflags --libs gio-2.0)
+          for v in A B; do
+            d="/tmp/variant$v"; rm -rf "$d"; mkdir -p "$d"
+            cp "$res/rtd-checkout-helper" "$res/digicert-high-assurance-ev-root.pem" "$d/"
+            if [ "$v" = A ]; then cp "$res/librtdstripetrust.so" "$d/"; else cp /tmp/varB/librtdstripetrust.so "$d/"; fi
+            out="shots/checkout-variant-$v"; mkdir -p "$out"
+            export RTD_CHECKOUT_HELPER="$d/rtd-checkout-helper"
+            (cd android && xvfb-run -a -s "-screen 0 1600x1000x24" ./gradlew :desktop:run --no-daemon --console=plain -q \
+              "--args=--verify in-app-checkout-proof $PWD/../$out" 2>&1 | tee "../$out/proof.log" | grep VERIFY_) || true
+          done
+          {
+            echo "trust module variants"
+            for v in A B; do
+              out="shots/checkout-variant-$v"; err="$out/helper-stderr.txt"
+              echo "== variant $v"
+              echo "ok line:     $(grep -c 'VERIFY_OK: in-app-checkout-proof' "$out/proof.log")"
+              echo "installed:   $(grep -c 'rtd-trust.*installed' "$err" 2>/dev/null) $(grep -h 'rtd-trust' "$err" 2>/dev/null | head -6 | tr '\n' '|')"
+              echo "rejected:    $(grep -c 'Unacceptable TLS certificate' "$err" 2>/dev/null)"
+              echo "preconnect:  $(grep -c 'Successfully preconnected' "$err" 2>/dev/null)"
+              echo "crash (139): $(grep -c 'exit code 139' "$out/proof.log")"
+              grep -h 'VERIFY_CHECKOUT_PICTURE\|VERIFY_FAIL' "$out/proof.log" | head -3
+            done
+          } | tee shots/checkout-variants-summary.txt >> "$GITHUB_STEP_SUMMARY"
+          cat shots/checkout-variants-summary.txt
+
       # Every screen of the purchase flow after Save (loading, reload, browser notice, thank-you, the three are-you-sure pages, the add-this-purchase page), drawn by this machine. A headless renderer frame, not a window capture.
       - name: Render the post-purchase screen on Linux
         if: ${{ inputs.checkout_proof }}
