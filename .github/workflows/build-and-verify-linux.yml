@@ -127,7 +127,7 @@ jobs:
 
       - name: Build the app folder
         working-directory: android
-        run: ./gradlew :desktop:createDistributable --no-daemon
+        run: ./gradlew :desktop:createReleaseDistributable --no-daemon
 
       # Compose's resource copy DROPS the executable bit of the payment window helper (found on the Linux run, 2026-12-02: "the packed helper lost its executable
       # bit"). Restore it BEFORE the check and BEFORE the AppImage is packed, so the packed file is right. The app also copes if the bit is ever lost again (it sets the
@@ -135,7 +135,7 @@ jobs:
       - name: The payment window helper keeps its executable bit
         run: |
           set -euo pipefail
-          helper="android/desktop/build/compose/binaries/main/app/Reveal the Dream/lib/app/resources/rtd-checkout-helper"
+          helper="android/desktop/build/compose/binaries/main-release/app/Reveal the Dream/lib/app/resources/rtd-checkout-helper"
           test -f "$helper" || { echo "the built app folder has no rtd-checkout-helper at lib/app/resources"; exit 1; }
           chmod 0755 "$helper"
           test -x "$helper"
@@ -150,8 +150,8 @@ jobs:
           # createDistributable names the folder and launcher after the shared packageName,
           # "Reveal the Dream". The launcher, its .cfg (which jpackage finds by the launcher's own
           # name) and the icon are renamed together, so nothing on Linux has a space in its path.
-          built="android/desktop/build/compose/binaries/main/app/Reveal the Dream"
-          app=android/desktop/build/compose/binaries/main/app/reveal-the-dream
+          built="android/desktop/build/compose/binaries/main-release/app/Reveal the Dream"
+          app=android/desktop/build/compose/binaries/main-release/app/reveal-the-dream
           rm -rf "$app" && cp -a "$built" "$app"
           mv "$app/bin/Reveal the Dream" "$app/bin/reveal-the-dream"
           mv "$app/lib/app/Reveal the Dream.cfg" "$app/lib/app/reveal-the-dream.cfg"
@@ -312,7 +312,7 @@ jobs:
         if: ${{ inputs.checkout_proof }}
         run: |
           set -euo pipefail
-          app=android/desktop/build/compose/binaries/main/app/reveal-the-dream
+          app=android/desktop/build/compose/binaries/main-release/app/reveal-the-dream
           helper=$(find "$app" -name rtd-checkout-helper -type f | head -1)
           test -n "$helper" || { echo "the packed app has no rtd-checkout-helper"; exit 1; }
           echo "packed helper: $helper"
