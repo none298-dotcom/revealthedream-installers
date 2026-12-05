@@ -1,0 +1,92 @@
+name: Verify the Windows tray right-click menu
+
+# PROVES THE SHIPPED BUILD OPENS ITS TRAY MENU ON A REAL RIGHT-CLICK (1.12.1 fix, db9853e29).
+# Tests the published installer from the "latest" release, not a fresh build, because the question
+# is whether customers have the fix. The tray icon is found through UI Automation (the taskbar's
+# notification area exposes each icon as a button named by its tooltip), then clicked with a real
+# mouse right-click. Pass = a NEW visible top-level window owned by the app's process appears.
+# Screenshots before and after are uploaded so the menu can be checked by eye.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Installer version on the latest release"
+        default: "1.12.1"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  tray:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Download and install
+        shell: powershell
+        run: |
+          $v = "${{ inputs.version }}"
+          $url = "https://github.com/${{ github.repository }}/releases/download/latest/Reveal.the.Dream-$v.exe"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\rtd.exe"
+          $sig = Get-AuthenticodeSignature "$env:RUNNER_TEMP\rtd.exe"; "signature: $($sig.Status) $($sig.SignerCertificate.Subject)"
+          $p = Start-Process "$env:RUNNER_TEMP\rtd.exe" -ArgumentList '/quiet','/norestart' -Wait -PassThru
+          "installer exit: $($p.ExitCode)"; if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Launch, right-click the tray icon, check the menu
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+          Add-Type -TypeDefinition @"
+          using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+          public static class W {
+            [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+            [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, int d, IntPtr e);
+            public delegate bool EnumProc(IntPtr h, IntPtr l);
+            [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+            [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+            public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(0x0008,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(0x0010,0,0,0,IntPtr.Zero); }
+            public static List<string> Windows(HashSet<uint> pids) {
+              var r = new List<string>();
+              EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (pids.Contains(p) && IsWindowVisible(h)) { var s = new StringBuilder(256); GetClassNameW(h, s, 256); r.Add(h.ToString() + ":" + s.ToString()); } return true; }, IntPtr.Zero);
+              return r;
+            }
+          }
+          "@
+          function Shot($name) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen(0,0,0,0,$bmp.Size); $bmp.Save("$env:RUNNER_TEMP\shots\$name.png"); $g.Dispose(); $bmp.Dispose() }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP\shots" | Out-Null
+          $exe = Get-ChildItem "$env:LOCALAPPDATA","$env:ProgramFiles" -Recurse -Filter "Reveal the Dream.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          "exe: $($exe.FullName)"; if (-not $exe) { exit 1 }
+          Start-Process $exe.FullName | Out-Null
+          Start-Sleep 25
+          $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'
+          Get-Process | Where-Object { $_.Path -and $_.Path -like "$($exe.DirectoryName)*" } | ForEach-Object { [void]$pids.Add([uint32]$_.Id) }
+          "app pids: $($pids -join ',')"
+          $root = [System.Windows.Automation.AutomationElement]::RootElement
+          $btn = [System.Windows.Automation.ControlType]::Button
+          $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $btn)
+          function FindIcon { foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) { if ($e.Current.Name -like "*Reveal*") { return $e } } return $null }
+          $icon = FindIcon
+          if (-not $icon) {
+            foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) { if ($e.Current.Name -match "hidden icons|Notification Chevron") { $r = $e.Current.BoundingRectangle; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($r.X+$r.Width/2)), ([int]($r.Y+$r.Height/2)); $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2; break } }
+            $icon = FindIcon
+          }
+          if (-not $icon) { "tray buttons seen:"; foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) { "  $($e.Current.Name)" }; Shot "no-icon"; exit 1 }
+          $r = $icon.Current.BoundingRectangle; "tray icon: '$($icon.Current.Name)' at $r"
+          $before = [W]::Windows($pids); "windows before: $($before -join ' ')"
+          Shot "1-before"
+          [W]::RightClick([int]($r.X + $r.Width/2), [int]($r.Y + $r.Height/2))
+          Start-Sleep 3
+          Shot "2-after-right-click"
+          $after = [W]::Windows($pids); "windows after: $($after -join ' ')"
+          $new = $after | Where-Object { $before -notcontains $_ }
+          if ($new) { "PASS: right-click opened $($new -join ' ')" } else { "FAIL: no new window after right-click"; exit 1 }
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tray-shots
+          path: ${{ runner.temp }}/shots
