@@ -2,8 +2,8 @@ name: Verify the Windows tray right-click menu
 
 # PROVES THE SHIPPED BUILD OPENS ITS TRAY MENU ON A REAL RIGHT-CLICK (1.12.1 fix, db9853e29).
 # Tests the published installer from the "latest" release, not a fresh build, because the question
-# is whether customers have the fix. The tray icon is found through UI Automation (the taskbar's
-# notification area exposes each icon as a button named by its tooltip), then clicked with a real
+# is whether customers have the fix. UI Automation shows no tray buttons on this runner (first run,
+# 47560580565), so the icon is found as the first button of the taskbar's notification toolbar, then clicked with a real
 # mouse right-click. Pass = a NEW visible top-level window owned by the app's process appears.
 # Screenshots before and after are uploaded so the menu can be checked by eye.
 
@@ -36,7 +36,7 @@ jobs:
       - name: Launch, right-click the tray icon, check the menu
         shell: powershell
         run: |
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
           Add-Type -TypeDefinition @"
           using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
           public static class W {
@@ -47,6 +47,15 @@ jobs:
             [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
             [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
             [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string c, string n);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr p, IntPtr a, string c, string n);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+            [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+            public static RECT TrayIcons() {
+              IntPtr n = FindWindowExW(FindWindowW("Shell_TrayWnd", null), IntPtr.Zero, "TrayNotifyWnd", null);
+              IntPtr tb = FindWindowExW(FindWindowExW(n, IntPtr.Zero, "SysPager", null), IntPtr.Zero, "ToolbarWindow32", null);
+              RECT r; GetWindowRect(tb, out r); return r;
+            }
             public static void RightClick(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(150); mouse_event(0x0008,0,0,0,IntPtr.Zero); System.Threading.Thread.Sleep(80); mouse_event(0x0010,0,0,0,IntPtr.Zero); }
             public static List<string> Windows(HashSet<uint> pids) {
               var r = new List<string>();
@@ -64,17 +73,10 @@ jobs:
           $pids = New-Object 'System.Collections.Generic.HashSet[uint32]'
           Get-Process | Where-Object { $_.Path -and $_.Path -like "$($exe.DirectoryName)*" } | ForEach-Object { [void]$pids.Add([uint32]$_.Id) }
           "app pids: $($pids -join ',')"
-          $root = [System.Windows.Automation.AutomationElement]::RootElement
-          $btn = [System.Windows.Automation.ControlType]::Button
-          $cond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, $btn)
-          function FindIcon { foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) { if ($e.Current.Name -like "*Reveal*") { return $e } } return $null }
-          $icon = FindIcon
-          if (-not $icon) {
-            foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) { if ($e.Current.Name -match "hidden icons|Notification Chevron") { $r = $e.Current.BoundingRectangle; [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point ([int]($r.X+$r.Width/2)), ([int]($r.Y+$r.Height/2)); $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2; break } }
-            $icon = FindIcon
-          }
-          if (-not $icon) { "tray buttons seen:"; foreach ($e in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $cond)) { "  $($e.Current.Name)" }; Shot "no-icon"; exit 1 }
-          $r = $icon.Current.BoundingRectangle; "tray icon: '$($icon.Current.Name)' at $r"
+          $tr = [W]::TrayIcons(); "tray toolbar: $($tr.L),$($tr.T) to $($tr.R),$($tr.B)"
+          if ($tr.R -le $tr.L) { Shot "no-icon"; exit 1 }
+          # Ours is the only app icon promoted to the taskbar on a fresh runner, so it is the first one.
+          $h = $tr.B - $tr.T; $r = @{ X = $tr.L; Y = $tr.T; Width = $h; Height = $h }
           $before = [W]::Windows($pids); "windows before: $($before -join ' ')"
           Shot "1-before"
           [W]::RightClick([int]($r.X + $r.Width/2), [int]($r.Y + $r.Height/2))
