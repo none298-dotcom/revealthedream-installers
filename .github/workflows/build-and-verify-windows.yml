@@ -630,7 +630,22 @@ jobs:
             Write-Error "That URL did not return a Windows executable. First bytes were $($head -join ',')."
             exit 1
           }
+          # A fetched package has no build to read a version from, and its temp name carries none.
+          # Take the version from the installer's own resource and give the file the name jpackage
+          # would have given it, because publish uploads under the file's name and selects by version.
+          $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($out)
+          if ("$($vi.FileVersion)".Trim() -notmatch '^(\d+\.\d+\.\d+)(\.0)?$') {
+            Write-Error "Cannot read a version from the package. FileVersion is '$($vi.FileVersion)'."
+            exit 1
+          }
+          $version = $Matches[1]
+          $dir = Join-Path $env:RUNNER_TEMP "fetched-installer"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $out = (Move-Item -LiteralPath $out -Destination (Join-Path $dir "Reveal the Dream-$version.exe") -PassThru -Force).FullName
+          $item = Get-Item -LiteralPath $out
+          Write-Host "Version: $version  File: $($item.Name)"
           "installer=$out" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
           "name=$($item.Name)" >> $env:GITHUB_OUTPUT
           "sha256=$hash" >> $env:GITHUB_OUTPUT
           "## Package under test`n`n``$url```n`nSHA256 ``$hash```n`n$($item.Length) bytes" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append
@@ -691,8 +706,12 @@ jobs:
           $fetched = "${{ steps.fetch.outputs.installer }}"
           $exe = if ($fetched) { $fetched } else { $built }
           if (-not $exe) { Write-Error "No installer: nothing was built and nothing was downloaded."; exit 1 }
-          Write-Host "Installer under test: $exe"
+          $version = "${{ steps.find.outputs.version }}"
+          if (-not $version) { $version = "${{ steps.fetch.outputs.version }}" }
+          if (-not $version) { Write-Error "No version for the installer under test."; exit 1 }
+          Write-Host "Installer under test: $exe ($version)"
           "installer=$exe" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
 
       # A signing step that quietly did nothing still reports success, so assert on the file.
       # Countersigner matters as much as signer: without a timestamp the signature dies the day
@@ -764,7 +783,7 @@ jobs:
           $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($installer)
           Write-Host "Version resource: ProductName='$($vi.ProductName)' FileVersion='$($vi.FileVersion)' ProductVersion='$($vi.ProductVersion)'"
           if ($vi.ProductName -ne $expectedProduct) { Write-Error "ProductName is '$($vi.ProductName)', the updater requires '$expectedProduct'"; exit 1 }
-          $version = "${{ steps.find.outputs.version }}"
+          $version = "${{ steps.installed_pkg.outputs.version }}"
           if ($version) {
             $norm = { param($v) $t = "$v".Trim(); if ($t -match '^\d+\.\d+\.\d+\.0$') { $t.Substring(0, $t.Length - 2) } else { $t } }
             if ((& $norm $vi.FileVersion) -ne $version -and (& $norm $vi.ProductVersion) -ne $version) {
@@ -1652,7 +1671,7 @@ jobs:
           # 2026-08-04 publish and pointed the manifest at the OLD build while claiming the new
           # version, which would have told every customer to update and then handed them the same
           # build back. An update loop that never updates.
-          $version = "${{ steps.find.outputs.version }}"
+          $version = "${{ steps.installed_pkg.outputs.version }}"
           $candidates = @(gh release view latest --repo ${{ github.repository }} --json assets |
                    ConvertFrom-Json |
                    Select-Object -ExpandProperty assets |
