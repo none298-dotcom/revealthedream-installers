@@ -294,9 +294,12 @@ jobs:
           kill -0 $pid
           import -window root shots/start-at-login/settings-main.png
           xdotool mousemove 800 829 click 1; sleep 3
-          import -window root shots/start-at-login/checkin-top.png
-          xdotool mousemove 800 600 click 4 click 4 click 4 click 4 click 4 click 4; sleep 2
-          import -window root shots/start-at-login/checkin-scrolled.png
+          import -window root shots/start-at-login/checkin-off.png
+          # The switch card, off as the app found it, then on after one click (the real autostart entry is written to the scratch config folder).
+          xdotool mousemove 1016 716 click 1; sleep 5
+          import -window root shots/start-at-login/checkin-on.png
+          ls "$XDG_CONFIG_HOME/autostart" | tee shots/start-at-login/autostart-entry.txt
+          test -n "$(ls "$XDG_CONFIG_HOME/autostart")"   # the click really registered the entry
           kill $pid || true
           kill $xpid || true
 
