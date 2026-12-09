@@ -265,7 +265,9 @@ jobs:
           prep() {  # data dir, keep-flag (yes|no)
             rm -rf "$1" && cp -a data-session-src "$1"
             [ "$2" = yes ] || rm -f "$1/start-at-login-decided"
-            printf 'flag=trialEndedShown\nflag=trialEndedPushed\n' >> "$1/in-app-trial.txt"
+            # The one-time upgrade offer for returning customers (flag offer) and the feedback ask are separate windows; both spent.
+            printf 'flag=trialEndedShown\nflag=trialEndedPushed\nflag=offer\nflag=popup\n' >> "$1/in-app-trial.txt"
+            printf 'answered=1\nfirstSeen=1700000000000\n' > "$1/feedback-ask.txt"
             ls -la "$1" > "shots/start-at-login/$(basename "$1").ls.txt"
           }
           export APPIMAGE="$APPIMAGE_FILE" APPIMAGE_EXTRACT_AND_RUN=1 XDG_CONFIG_HOME="$PWD/xdg-config"
