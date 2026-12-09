@@ -293,6 +293,10 @@ jobs:
           sleep 30
           kill -0 $pid
           import -window root shots/start-at-login/settings-main.png
+          xdotool mousemove 800 829 click 1; sleep 3
+          import -window root shots/start-at-login/checkin-top.png
+          xdotool mousemove 800 600 click 4 click 4 click 4 click 4 click 4 click 4; sleep 2
+          import -window root shots/start-at-login/checkin-scrolled.png
           kill $pid || true
           kill $xpid || true
 
