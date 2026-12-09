@@ -250,6 +250,50 @@ jobs:
           stat -c '%a %n' "$seed" "$seed"/* | tee shots/permissions.txt
           ls -l shots
 
+      # START AT LOGIN (owner 2026-12-10): the one-time "Start at login?" panel and the Settings > Check-in switch card, photographed on the
+      # real AppImage. The seeded data is a returning customer's: journey set up, What's New seen, and the trial-ended page already shown
+      # (a second overlay that would otherwise sit on the panel). seed-store writes the decided flag as "off", so the panel run removes it.
+      # APPIMAGE is exported because the app only draws the switch for an installed AppImage with a working autostart controller, and the
+      # real AppImage runtime sets it. XDG_CONFIG_HOME points at a scratch folder so the switch writes nowhere that matters.
+      # The panel photograph never presses Done: the app is killed with the flag still absent.
+      - name: Start at login panel and Settings card
+        env:
+          APPIMAGE_FILE: ${{ steps.pack.outputs.appimage }}
+        run: |
+          set -euo pipefail
+          mkdir -p shots/start-at-login
+          prep() {  # data dir, keep-flag (yes|no)
+            rm -rf "$1" && cp -a data-session-src "$1"
+            [ "$2" = yes ] || rm -f "$1/start-at-login-decided"
+            printf 'flag=trialEndedShown\nflag=trialEndedPushed\n' >> "$1/in-app-trial.txt"
+            ls -la "$1" > "shots/start-at-login/$(basename "$1").ls.txt"
+          }
+          export APPIMAGE="$APPIMAGE_FILE" APPIMAGE_EXTRACT_AND_RUN=1 XDG_CONFIG_HOME="$PWD/xdg-config"
+          mkdir -p "$XDG_CONFIG_HOME"
+          Xvfb :81 -screen 0 1600x1000x24 & xpid=$!
+          sleep 2
+          export DISPLAY=:81
+
+          # 1. The one-time panel.
+          prep "$PWD/data-login" no
+          REVEAL_DESKTOP_DATA_DIR="$PWD/data-login" "$APPIMAGE_FILE" > shots/start-at-login/panel.log 2>&1 &
+          pid=$!
+          sleep 35
+          kill -0 $pid
+          import -window root shots/start-at-login/panel.png
+          test ! -e "$PWD/data-login/start-at-login-decided"   # nothing answered it
+          kill $pid; sleep 2
+
+          # 2. Settings, then the Check-in page.
+          prep "$PWD/data-login-settings" yes
+          REVEAL_DESKTOP_DATA_DIR="$PWD/data-login-settings" "$APPIMAGE_FILE" --open settings > shots/start-at-login/settings.log 2>&1 &
+          pid=$!
+          sleep 30
+          kill -0 $pid
+          import -window root shots/start-at-login/settings-main.png
+          kill $pid || true
+          kill $xpid || true
+
       - name: A real desktop session (window manager, tray, notification daemon)
         env:
           APPIMAGE_FILE: ${{ steps.pack.outputs.appimage }}
