@@ -100,8 +100,13 @@ jobs:
       - name: Seed a journey through the harness
         working-directory: android
         run: |
-          ./gradlew :desktop:run --console=plain --no-daemon "--args=--verify onboard"
+          # seed-store records the offer and start at login questions as seen, so nothing covers Settings.
+          $photo = (Resolve-Path ..\site\assets\demo\steps-4-5.jpg).Path
+          Set-Content -LiteralPath "$env:RUNNER_TEMP\seed-args.txt" -Encoding ascii -Value @($photo, 'Get 10,000 steps a day', '30', '12', '4', 'petals', 'sage')
+          ./gradlew :desktop:run --console=plain --no-daemon "--args=--verify seed-store @$env:RUNNER_TEMP\seed-args.txt"
           if (-not (Test-Path "$env:APPDATA\RevealTheDream\app-state-v1.json")) { Write-Error "no app state was written"; exit 1 }
+          $version = [regex]::Match((Get-Content desktop\build.gradle.kts -Raw), 'val desktopPackageVersion = "([^"]+)"').Groups[1].Value
+          Set-Content -LiteralPath "$env:APPDATA\RevealTheDream\whats-new-last-seen" -Value $version -NoNewline -Encoding ascii
 
       - name: Write the UI and registry helpers
         shell: pwsh
