@@ -318,7 +318,7 @@ jobs:
                   public static List<Switch> FindSwitches(Bitmap bmp)
                   {
                       int w = bmp.Width, h = bmp.Height;
-                      int x0 = Math.Max(0, w - 140), x1 = w - 2;
+                      int x0 = w / 2, x1 = w - 2;
                       var sageRun = new int[h]; var sageMid = new int[h];
                       var grayRun = new int[h]; var grayMid = new int[h];
                       for (int y = 0; y < h; y++)
@@ -371,33 +371,33 @@ jobs:
                       return sb.ToString();
                   }
 
-                  // The countdown switch is on by default and is the first switch on the page; Open at
-                  // login is the next switch below it, one short section further down.
+                  // Open at login is the last switch on the Check-in page (feature notes below it are
+                  // compiled out), so scrolled to the bottom it is the lowest one drawn.
                   public static Switch FindOpenAtLogin(Bitmap bmp)
                   {
                       var all = FindSwitches(bmp);
                       LastScan = Describe(all);
-                      for (int i = 0; i + 1 < all.Count; i++)
-                      {
-                          var a = all[i]; var b = all[i + 1];
-                          int dy = b.Y - a.Y;
-                          if (a.On && dy >= 60 && dy <= 260 && a.Y > 50 && b.Y < bmp.Height - 30) return b;
-                      }
-                      return null;
+                      return all.Count > 0 ? all[all.Count - 1] : null;
                   }
 
-                  // A sage switch with room below it and nothing under it: the card is still loading
-                  // (a disabled switch draws lighter), so wait rather than scroll past it.
-                  public static bool LoneSageWithRoom(Bitmap bmp)
+                  // The main Settings page has two wide sage buttons; the Check-in row sits 237px (at
+                  // 100% scale, measured on the Linux render) below the lower one's center.
+                  public static int LastSageBar(Bitmap bmp)
                   {
-                      var all = FindSwitches(bmp);
-                      for (int i = 0; i < all.Count; i++)
+                      int last = -1, start = -1;
+                      for (int y = 0; y <= bmp.Height; y++)
                       {
-                          var a = all[i];
-                          if (!a.On || a.Y <= 50 || a.Y >= bmp.Height - 300) continue;
-                          if (i + 1 >= all.Count || all[i + 1].Y - a.Y > 260) return true;
+                          int run = 0, best = 0;
+                          if (y < bmp.Height)
+                              for (int x = 0; x < bmp.Width; x++)
+                              {
+                                  if (Near(bmp.GetPixel(x, y), 0x4f, 0x78, 0x66, 14)) { run++; if (run > best) best = run; } else run = 0;
+                                  if (best >= 100) break;
+                              }
+                          if (best >= 100) { if (start < 0) start = y; continue; }
+                          if (start >= 0) { if (y - start >= 34) last = start + (y - start) / 2; start = -1; }
                       }
-                      return false;
+                      return last;
                   }
               }
           }
@@ -417,7 +417,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $Shots | Out-Null
           $LockFile = Join-Path $env:APPDATA 'RevealTheDream\instance.lock'
           $MiniFile = Join-Path $env:APPDATA 'RevealTheDream\widget\mini-windows.txt'
-          $SettingsTitle = 'Settings - Reveal the Dream'
+          $SettingsTitle = 'Reveal the Dream'
 
           function Get-RunValue {
             $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RunKey)
@@ -501,8 +501,18 @@ jobs:
           function Open-Settings {
             Stop-App
             Start-Process -FilePath $Exe -ArgumentList '--open', 'settings' | Out-Null
-            $null = Wait-ForWindow $SettingsTitle 120
+            $win = Wait-ForWindow $SettingsTitle 120
             Start-Sleep -Seconds 12
+            [void][Rtd.Ui]::SetForegroundWindow($win.H)
+            $r = $win.Rect
+            [Rtd.Ui]::Click($r.L + [int](($r.R - $r.L) / 2), $r.T + 14)
+            Start-Sleep -Seconds 1
+            [Rtd.Ui]::SaveRect($r, "$Shots\0-settings-main.png")
+            $bmp = [Rtd.Ui]::Capture($r)
+            try { $bar = [Rtd.Ui]::LastSageBar($bmp) } finally { $bmp.Dispose() }
+            if ($bar -lt 0) { throw "no sage button found on the Settings page" }
+            [Rtd.Ui]::Click($r.L + [int](($r.R - $r.L) / 2), $r.T + $bar + 237)
+            Start-Sleep -Seconds 8
           }
 
           function Ensure-Settings {
@@ -518,50 +528,23 @@ jobs:
             $width = $r.R - $r.L; $height = $r.B - $r.T
             [Rtd.Ui]::Click($r.L + [int]($width / 2), $r.T + 14)
             Start-Sleep -Milliseconds 700
-            $waits = 0
-            for ($i = 0; $i -lt 60; $i++) {
-              $bmp = [Rtd.Ui]::Capture($r)
-              try {
-                $sw = [Rtd.Ui]::FindOpenAtLogin($bmp)
-                if ($sw) {
-                  Write-Host "  switch found (pass $i): $sw   scan: $([Rtd.Ui]::LastScan)"
-                  return [pscustomobject]@{ Window = $win; Switch = $sw; ScreenX = $r.L + $sw.X; ScreenY = $r.T + $sw.Y }
-                }
-                $lone = [Rtd.Ui]::LoneSageWithRoom($bmp)
-              } finally { $bmp.Dispose() }
-              if ($lone -and $waits -lt 20) { $waits++; Start-Sleep -Seconds 1; continue }
-              [Rtd.Ui]::Wheel($r.L + [int]($width / 3), $r.T + [int]($height / 2), 2)
-              Start-Sleep -Milliseconds 600
+            [Rtd.Ui]::Wheel($r.L + [int]($width / 3), $r.T + [int]($height / 2), 30)
+            Start-Sleep -Seconds 2
+            $bmp = [Rtd.Ui]::Capture($r)
+            try { $sw = [Rtd.Ui]::FindOpenAtLogin($bmp) } finally { $bmp.Dispose() }
+            if ($sw) {
+              Write-Host "  switch found: $sw   scan: $([Rtd.Ui]::LastScan)"
+              return [pscustomobject]@{ Window = $win; Switch = $sw; ScreenX = $r.L + $sw.X; ScreenY = $r.T + $sw.Y }
             }
             [Rtd.Ui]::SaveRect($r, "$Shots\debug-switch-not-found.png")
             throw "could not find the Open at login switch; last scan: $([Rtd.Ui]::LastScan)"
           }
 
-          # The card's text and its notice line sit BELOW the switch, and Find stops as soon as the
-          # switch itself is in view, which can be the window's last row. Run 34774951440 photographed
-          # the Windows switch-off state with its notice cut off that way, byte-identical to plain off.
-          # So scroll one notch at a time until the switch has room under it, stepping back if the
-          # countdown switch it is anchored to leaves the top.
+          # The whole window, so every picture can be checked by eye.
           function Save-Card([string]$Name) {
             $f = Find-OpenAtLoginSwitch
-            $r = $f.Window.Rect
-            $width = $r.R - $r.L; $height = $r.B - $r.T
-            for ($i = 0; $i -lt 8 -and $f.Switch.Y -gt ($height - 240); $i++) {
-              [Rtd.Ui]::Wheel($r.L + [int]($width / 3), $r.T + [int]($height / 2), 1)
-              Start-Sleep -Milliseconds 800
-              $bmp = [Rtd.Ui]::Capture($r)
-              try { $sw = [Rtd.Ui]::FindOpenAtLogin($bmp) } finally { $bmp.Dispose() }
-              if (-not $sw) {
-                [Rtd.Ui]::Wheel($r.L + [int]($width / 3), $r.T + [int]($height / 2), -1)
-                Start-Sleep -Milliseconds 800
-                break
-              }
-              $f = [pscustomobject]@{ Window = $f.Window; Switch = $sw; ScreenX = $r.L + $sw.X; ScreenY = $r.T + $sw.Y }
-            }
-            $f = Find-OpenAtLoginSwitch
-            $bmp = [Rtd.Ui]::Capture($f.Window.Rect)
-            try { [Rtd.Ui]::SaveCrop($bmp, $f.Switch.Y - 60, $f.Switch.Y + 230, "$Shots\$Name") } finally { $bmp.Dispose() }
-            Write-Host "  saved $Name ($($f.Switch), window height $height)"
+            [Rtd.Ui]::SaveRect($f.Window.Rect, "$Shots\$Name")
+            Write-Host "  saved $Name ($($f.Switch))"
             return $f
           }
 
