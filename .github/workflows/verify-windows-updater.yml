@@ -73,7 +73,7 @@ jobs:
       - name: Set the LOW version
         shell: pwsh
         run: |
-          (Get-Content android/desktop/build.gradle.kts) -replace 'packageVersion = "[^"]+"', "packageVersion = `"$env:LOW_VERSION`"" | Set-Content android/desktop/build.gradle.kts
+          (Get-Content android/desktop/build.gradle.kts) -replace 'val desktopPackageVersion = "[^"]+"', "val desktopPackageVersion = `"$env:LOW_VERSION`"" | Set-Content android/desktop/build.gradle.kts
           (Get-Content android/desktop/src/main/kotlin/com/revealthedream/desktop/Main.kt) -replace 'APP_VERSION = "[^"]+"', "APP_VERSION = `"$env:LOW_VERSION`"" | Set-Content android/desktop/src/main/kotlin/com/revealthedream/desktop/Main.kt
 
       - name: Build the LOW installer
@@ -91,7 +91,7 @@ jobs:
       - name: Set the HIGH version and rebuild
         shell: pwsh
         run: |
-          (Get-Content android/desktop/build.gradle.kts) -replace 'packageVersion = "[^"]+"', "packageVersion = `"$env:HIGH_VERSION`"" | Set-Content android/desktop/build.gradle.kts
+          (Get-Content android/desktop/build.gradle.kts) -replace 'val desktopPackageVersion = "[^"]+"', "val desktopPackageVersion = `"$env:HIGH_VERSION`"" | Set-Content android/desktop/build.gradle.kts
           (Get-Content android/desktop/src/main/kotlin/com/revealthedream/desktop/Main.kt) -replace 'APP_VERSION = "[^"]+"', "APP_VERSION = `"$env:HIGH_VERSION`"" | Set-Content android/desktop/src/main/kotlin/com/revealthedream/desktop/Main.kt
           Remove-Item -Recurse -Force android/desktop/build/compose/binaries/main/exe -ErrorAction SilentlyContinue
 

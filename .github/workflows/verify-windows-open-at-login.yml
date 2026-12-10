@@ -68,7 +68,7 @@ jobs:
       - name: Pin a version no update manifest offers
         shell: pwsh
         run: |
-          (Get-Content android/desktop/build.gradle.kts) -replace 'packageVersion = "[^"]+"', "packageVersion = `"$env:PIN_VERSION`"" | Set-Content android/desktop/build.gradle.kts
+          (Get-Content android/desktop/build.gradle.kts) -replace 'val desktopPackageVersion = "[^"]+"', "val desktopPackageVersion = `"$env:PIN_VERSION`"" | Set-Content android/desktop/build.gradle.kts
           (Get-Content android/desktop/src/main/kotlin/com/revealthedream/desktop/Main.kt) -replace 'APP_VERSION = "[^"]+"', "APP_VERSION = `"$env:PIN_VERSION`"" | Set-Content android/desktop/src/main/kotlin/com/revealthedream/desktop/Main.kt
 
       - name: Build the installer (unsigned)
