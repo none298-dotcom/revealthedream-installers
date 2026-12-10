@@ -422,7 +422,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path $Shots | Out-Null
           $LockFile = Join-Path $env:APPDATA 'RevealTheDream\instance.lock'
           $MiniFile = Join-Path $env:APPDATA 'RevealTheDream\widget\mini-windows.txt'
-          $SettingsTitle = 'Reveal the Dream'
+          $SettingsTitle = 'Settings - Reveal the Dream'
 
           function Get-RunValue {
             $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($RunKey)
