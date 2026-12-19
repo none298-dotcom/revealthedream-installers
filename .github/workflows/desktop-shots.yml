@@ -1,0 +1,71 @@
+name: Desktop store screenshots (encrypted)
+
+# One language per job. The log is public, so every build and capture line goes to a file that is
+# encrypted with the screenshots. Only the holder of the private key can open the artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit of the private repo"
+        required: true
+        type: string
+      languages:
+        description: 'JSON list of app language ids'
+        type: string
+        default: '["de"]'
+
+permissions:
+  contents: read
+
+jobs:
+  shoot:
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        lang: ${{ fromJSON(inputs.languages) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: pub
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/revealthedream
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: src
+      - name: Capture (output hidden)
+        env:
+          L: ${{ matrix.lang }}
+        run: |
+          OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
+          {
+            set -x
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            sudo apt-get update -qq && sudo apt-get install -y -qq xvfb fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji >/dev/null
+            cd "$GITHUB_WORKSPACE/src/android"
+            T=$(python3 -c "
+          import json,os
+          d=json.load(open('../design/store/screenshot-captions.json'))[os.environ['L']]
+          print(d['journeyTitle']+'|'+d['runTitle']+'|'+d['oneDayTitle'])")
+            for h in 810 731 772; do
+              RTD_Q_LANG=$L RTD_Q_TITLES="$T" RTD_Q_H=$h REVEAL_DESKTOP_DATA_DIR="$RUNNER_TEMP/wd" \
+                xvfb-run -a ./gradlew --no-daemon :desktop:run --args="--verify project-q $PWD/store/photos $OUT/${L}_$h" -q
+            done
+          } > "$OUT/run.log" 2>&1 || true
+          echo "pictures: $(find "$OUT" -name '*.png' | wc -l | tr -d ' ')"
+      - name: Encrypt
+        if: always()
+        run: |
+          tar -czf out.tgz -C "$RUNNER_TEMP" out
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in out.tgz -out shots.enc pub/ci/shots-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: shots-desktop-${{ matrix.lang }}
+          path: shots.enc
+          retention-days: 3
