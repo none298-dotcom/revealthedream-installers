@@ -55,7 +55,7 @@ jobs:
           {
             set -x
             export JAVA_HOME="$JAVA_HOME_17_X64"
-            IMG="system-images;android-35;google_apis;x86_64"; PROFILE=pixel_7; W=1080; H=2424; D=420
+            IMG="system-images;android-35;google_apis;x86_64"; PROFILE=pixel_7; W=1080; H=2400; D=420
             case "$DEVICE" in
               tablet) PROFILE=pixel_tablet; W=2560; H=1600; D=320 ;;
               chromebook) PROFILE=pixel_tablet; W=1920; H=1200; D=240 ;;
@@ -110,8 +110,8 @@ jobs:
                 python3 $T/stage_android.py $S en showcase
                 python3 $T/place_widgets_android.py $S
                 python3 $T/stage_android.py $S $L showcase
-                "$ADB" shell am start -n "$("$ADB" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.revealthedream | tail -1 | tr -d '\r')"; sleep 15
-                "$ADB" shell input keyevent KEYCODE_HOME; sleep 10
+                "$ADB" shell am start -n "$("$ADB" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.revealthedream | tail -1 | tr -d '\r')"; sleep 45
+                "$ADB" shell input keyevent KEYCODE_HOME; sleep 30
                 mkdir -p "$OUT/widgets"; "$ADB" exec-out screencap -p > "$OUT/widgets/home-$L.png"
                 for db in $("$ADB" shell ls /data/data/com.google.android.apps.nexuslauncher/databases/ | tr -d '\r' | grep '^launcher.*\.db$'); do
                   echo "== $db"; "$ADB" shell "sqlite3 /data/data/com.google.android.apps.nexuslauncher/databases/$db 'select appWidgetId,screen,cellX,cellY,spanX,spanY from favorites where itemType=4'"
