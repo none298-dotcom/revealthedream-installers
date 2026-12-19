@@ -14,6 +14,10 @@ on:
         description: 'JSON list of app language ids'
         type: string
         default: '["de"]'
+      device:
+        description: "phone, tablet, chromebook or wear (wear: give all languages as one entry, e.g. [\"de fr\"])"
+        type: string
+        default: "phone"
 
 permissions:
   contents: read
@@ -45,18 +49,24 @@ jobs:
       - name: Capture (output hidden)
         env:
           L: ${{ matrix.lang }}
+          DEVICE: ${{ inputs.device }}
         run: |
           OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
           {
             set -x
             export JAVA_HOME="$JAVA_HOME_17_X64"
-            IMG="system-images;android-35;google_apis;x86_64"
+            IMG="system-images;android-35;google_apis;x86_64"; PROFILE=pixel_7; W=1080; H=2424; D=420
+            case "$DEVICE" in
+              tablet) PROFILE=pixel_tablet; W=2560; H=1600; D=320 ;;
+              chromebook) PROFILE=pixel_tablet; W=1920; H=1200; D=240 ;;
+              wear) IMG="system-images;android-34;android-wear;x86_64"; PROFILE=wearos_large_round; W=454; H=454; D=320 ;;
+            esac
             SDKM="$ANDROID_HOME/cmdline-tools/latest/bin"
             yes | "$SDKM/sdkmanager" "$IMG" emulator platform-tools >/dev/null
-            echo no | "$SDKM/avdmanager" create avd -f -n shots -k "$IMG" -d pixel_7
+            echo no | "$SDKM/avdmanager" create avd -f -n shots -k "$IMG" -d $PROFILE
             CFG="$HOME/.android/avd/shots.avd/config.ini"
             sed -i '/^hw.lcd\.\(width\|height\|density\)=/d;/^hw.ramSize=/d' "$CFG"
-            printf 'hw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\nhw.ramSize=4096\n' >> "$CFG"
+            printf 'hw.lcd.width=%s\nhw.lcd.height=%s\nhw.lcd.density=%s\nhw.ramSize=4096\n' $W $H $D >> "$CFG"
             # the capture scripts look for adb where Android Studio puts the SDK on a Mac
             mkdir -p "$HOME/Library/Android/sdk"; ln -s "$ANDROID_HOME/platform-tools" "$HOME/Library/Android/sdk/platform-tools"
             python3 -m pip install --user --break-system-packages pillow >/dev/null
@@ -65,7 +75,8 @@ jobs:
             cd "$GITHUB_WORKSPACE/src/android"
             keytool -genkeypair -keystore "$RUNNER_TEMP/k.jks" -storepass shotshot -keypass shotshot -alias shots -keyalg RSA -validity 2 -dname CN=shots
             printf 'storeFile=%s\nstorePassword=shotshot\nkeyAlias=shots\nkeyPassword=shotshot\n' "$RUNNER_TEMP/k.jks" > keystore.properties
-            ./gradlew --no-daemon :app:assembleRelease -q
+            MOD=app; [ "$DEVICE" = wear ] && MOD=wear
+            ./gradlew --no-daemon :$MOD:assembleRelease -q
 
             "$ANDROID_HOME/emulator/emulator" -avd shots -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$OUT/emulator.log" 2>&1 &
             ADB="$ANDROID_HOME/platform-tools/adb"
@@ -73,17 +84,27 @@ jobs:
             for i in $(seq 1 120); do [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 5; done
             sleep 30
             "$ADB" root; sleep 5; "$ADB" wait-for-device
-            "$ADB" install -r "$(ls app/build/outputs/apk/release/*.apk | head -1)"
+            "$ADB" install -r "$(ls $MOD/build/outputs/apk/release/*.apk | head -1)"
             "$ADB" shell settings put global window_animation_scale 0
 
             cd "$GITHUB_WORKSPACE/src"
             S=emulator-5554; T=tools/store-shots
-            NT=$(python3 -c "import json,sys;print(json.load(open('design/store/project-q-panel-captions.json'))['copy']['$L']['newTitle'])")
-            python3 $T/stage_android.py $S en showcase
-            python3 $T/place_widgets_android.py $S
-            python3 $T/capture_q_android.py $S "$OUT" $L "$NT"
-            python3 $T/stage_android.py $S $L showcase
-            python3 $T/capture_widgets_android.py $S "$OUT" $L
+            if [ "$DEVICE" = wear ]; then
+              python3 $T/stage_wear.py $S "$OUT" $L
+            else
+              NT=$(python3 -c "import json,sys;print(json.load(open('design/store/project-q-panel-captions.json'))['copy']['$L']['newTitle'])")
+              if [ "$DEVICE" = phone ]; then
+                python3 $T/stage_android.py $S en showcase
+                python3 $T/place_widgets_android.py $S
+                python3 $T/capture_q_android.py $S "$OUT" $L "$NT"
+                python3 $T/stage_android.py $S $L showcase
+                python3 $T/capture_widgets_android.py $S "$OUT" $L
+              else
+                # both orientations; a pixel_tablet is naturally landscape, so rotation 1 is portrait
+                python3 $T/capture_q_android.py $S "$OUT/landscape" $L "$NT"
+                python3 $T/capture_q_android.py $S "$OUT/portrait" $L "$NT" --landscape
+              fi
+            fi
             "$ADB" emu kill
           } > "$OUT/run.log" 2>&1 || true
           echo "pictures: $(find "$OUT" -name '*.png' | wc -l | tr -d ' ')"
@@ -95,6 +116,6 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: shots-android-${{ matrix.lang }}
+          name: shots-android-${{ inputs.device }}-${{ strategy.job-index }}
           path: shots.enc
           retention-days: 3
