@@ -58,6 +58,7 @@ jobs:
           TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max
           [ "$DEVICE" = "ipad" ] && TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-16GB
           U=$(xcrun simctl create shots $TYPE "$RT") || exit 1
+          python3 -m pip install --user --break-system-packages pillow >/dev/null 2>&1
           cd src/tools/store-shots
           sed -i '' "s|/Users/admin/Reveal The Dream App|$GITHUB_WORKSPACE/src|g" ios-lang-run.sh qshots-ios.sh qmedium-ios.sh qwidgets-ipad.sh
           {
