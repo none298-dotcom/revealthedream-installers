@@ -1,0 +1,100 @@
+name: Android store screenshots (encrypted)
+
+# One language per job. The log is public, so every build and capture line goes to a file that is
+# encrypted with the screenshots. Only the holder of the private key can open the artifact.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit of the private repo"
+        required: true
+        type: string
+      languages:
+        description: 'JSON list of app language ids'
+        type: string
+        default: '["de"]'
+
+permissions:
+  contents: read
+
+jobs:
+  shoot:
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        lang: ${{ fromJSON(inputs.languages) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: pub
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/revealthedream
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: src
+      - name: Open the emulator hardware
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Capture (output hidden)
+        env:
+          L: ${{ matrix.lang }}
+        run: |
+          OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
+          {
+            set -x
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            IMG="system-images;android-35;google_apis;x86_64"
+            SDKM="$ANDROID_HOME/cmdline-tools/latest/bin"
+            yes | "$SDKM/sdkmanager" "$IMG" emulator platform-tools >/dev/null
+            echo no | "$SDKM/avdmanager" create avd -f -n shots -k "$IMG" -d pixel_7
+            CFG="$HOME/.android/avd/shots.avd/config.ini"
+            sed -i '/^hw.lcd\.\(width\|height\|density\)=/d;/^hw.ramSize=/d' "$CFG"
+            printf 'hw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\nhw.ramSize=4096\n' >> "$CFG"
+            # the capture scripts look for adb where Android Studio puts the SDK on a Mac
+            mkdir -p "$HOME/Library/Android/sdk"; ln -s "$ANDROID_HOME/platform-tools" "$HOME/Library/Android/sdk/platform-tools"
+            python3 -m pip install --user --break-system-packages pillow >/dev/null
+
+            # release build signed with a key that exists only for this job
+            cd "$GITHUB_WORKSPACE/src/android"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/k.jks" -storepass shotshot -keypass shotshot -alias shots -keyalg RSA -validity 2 -dname CN=shots
+            printf 'storeFile=%s\nstorePassword=shotshot\nkeyAlias=shots\nkeyPassword=shotshot\n' "$RUNNER_TEMP/k.jks" > keystore.properties
+            ./gradlew --no-daemon :app:assembleRelease -q
+
+            "$ANDROID_HOME/emulator/emulator" -avd shots -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$OUT/emulator.log" 2>&1 &
+            ADB="$ANDROID_HOME/platform-tools/adb"
+            "$ADB" wait-for-device
+            for i in $(seq 1 120); do [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 5; done
+            sleep 30
+            "$ADB" root; sleep 5; "$ADB" wait-for-device
+            "$ADB" install -r "$(ls app/build/outputs/apk/release/*.apk | head -1)"
+            "$ADB" shell settings put global window_animation_scale 0
+
+            cd "$GITHUB_WORKSPACE/src"
+            S=emulator-5554; T=tools/store-shots
+            NT=$(python3 -c "import json,sys;print(json.load(open('design/store/project-q-panel-captions.json'))['copy']['$L']['newTitle'])")
+            python3 $T/stage_android.py $S en showcase
+            python3 $T/place_widgets_android.py $S
+            python3 $T/capture_q_android.py $S "$OUT" $L "$NT"
+            python3 $T/stage_android.py $S $L showcase
+            python3 $T/capture_widgets_android.py $S "$OUT" $L
+            "$ADB" emu kill
+          } > "$OUT/run.log" 2>&1 || true
+          echo "pictures: $(find "$OUT" -name '*.png' | wc -l | tr -d ' ')"
+      - name: Encrypt
+        if: always()
+        run: |
+          tar -czf out.tgz -C "$RUNNER_TEMP" out
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in out.tgz -out shots.enc pub/ci/shots-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: shots-android-${{ matrix.lang }}
+          path: shots.enc
+          retention-days: 3
