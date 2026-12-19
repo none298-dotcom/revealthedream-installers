@@ -1,0 +1,65 @@
+name: Watch store screenshots (encrypted)
+
+# One job shoots every language: one build, then one launch per language. The log is public, so all
+# output goes to a file that is encrypted with the screenshots.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit of the private repo"
+        required: true
+        type: string
+      languages:
+        description: 'Space separated app language ids'
+        type: string
+        default: 'de'
+
+permissions:
+  contents: read
+
+jobs:
+  shoot:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: pub
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/revealthedream
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: src
+      - name: Capture (output hidden)
+        env:
+          LANGS: ${{ inputs.languages }}
+        run: |
+          OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
+          {
+            set -x
+            X=$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1); sudo xcode-select -s "$X"
+            python3 -m pip install --user --break-system-packages pillow
+            RT=$(xcrun simctl list runtimes -j | python3 -c "import json,sys;r=[x for x in json.load(sys.stdin)['runtimes'] if x['isAvailable'] and x['platform']=='watchOS'];print(max(r,key=lambda x:[int(n) for n in x['version'].split('.')])['identifier'])")
+            W=$(xcrun simctl create shots com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11-46mm "$RT")
+            cd "$GITHUB_WORKSPACE/src"
+            xcodebuild -project ios/RevealTheDreamPrototype/RevealTheDreamPrototype.xcodeproj -target RevealDreamWatch -sdk watchsimulator -configuration Debug CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/sym" build > "$OUT/build.log" 2>&1
+            xcrun simctl boot $W; xcrun simctl bootstatus $W -b
+            xcrun simctl install $W "$RUNNER_TEMP/sym/Debug-watchsimulator/RevealDreamWatch.app"
+            sed -i '' "s|/Users/admin/Reveal The Dream App|$GITHUB_WORKSPACE/src|;s|/private/tmp/claude-502/s/984230566968/scratchpad/watch-photo.jpg|$GITHUB_WORKSPACE/src/tools/store-shots/watch-photo.jpg|" store-assets/project-q/tools/watchshot.py
+            python3 store-assets/project-q/tools/watchshot.py $W "$OUT" $LANGS
+          } > "$OUT/run.log" 2>&1 || true
+          echo "pictures: $(find "$OUT" -name '*.png' | wc -l | tr -d ' ')"
+      - name: Encrypt
+        if: always()
+        run: |
+          tar -czf out.tgz -C "$RUNNER_TEMP" out
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in out.tgz -out shots.enc pub/ci/shots-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: shots-watch
+          path: shots.enc
+          retention-days: 3
