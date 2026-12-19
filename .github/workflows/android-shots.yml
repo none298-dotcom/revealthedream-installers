@@ -62,6 +62,8 @@ jobs:
               wear) IMG="system-images;android-34;android-wear;x86_64"; PROFILE=wearos_large_round; W=454; H=454; D=320 ;;
             esac
             SDKM="$ANDROID_HOME/cmdline-tools/latest/bin"
+            # avdmanager and the emulator must agree on where the virtual device lives
+            export ANDROID_USER_HOME="$HOME/.android" ANDROID_AVD_HOME="$HOME/.android/avd"; mkdir -p "$ANDROID_AVD_HOME"
             yes | "$SDKM/sdkmanager" "$IMG" emulator platform-tools >/dev/null
             echo no | "$SDKM/avdmanager" create avd -f -n shots -k "$IMG" -d $PROFILE
             CFG="$HOME/.android/avd/shots.avd/config.ini"
@@ -80,7 +82,7 @@ jobs:
 
             "$ANDROID_HOME/emulator/emulator" -avd shots -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$OUT/emulator.log" 2>&1 &
             ADB="$ANDROID_HOME/platform-tools/adb"
-            "$ADB" wait-for-device
+            timeout 600 "$ADB" wait-for-device || { echo "emulator never came up"; exit 1; }
             for i in $(seq 1 120); do [ "$("$ADB" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 5; done
             sleep 30
             "$ADB" root; sleep 5; "$ADB" wait-for-device
