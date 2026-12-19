@@ -1,0 +1,72 @@
+name: Mac row screenshots (encrypted)
+
+# The log is public, so every build and capture line goes to a file that is encrypted with the pictures.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit of the private repo"
+        required: true
+        type: string
+      languages:
+        description: "Space separated app language ids"
+        type: string
+        default: "de"
+
+permissions:
+  contents: read
+
+jobs:
+  shoot:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: pub
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/revealthedream
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: src
+      - name: Build and capture (output hidden)
+        env:
+          LANGS: ${{ inputs.languages }}
+        run: |
+          OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
+          {
+            X=$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1); sudo xcode-select -s "$X"
+            python3 -m pip install --user --break-system-packages pillow
+            brew install displayplacer
+            sudo systemsetup -settimezone Asia/Seoul || sudo ln -sf /usr/share/zoneinfo/Asia/Seoul /etc/localtime
+            defaults write com.apple.dock autohide -bool true; killall Dock
+            (cd src/tools/store-shots/mac-vdisp && swiftc -O -import-objc-header VirtualDisplay.h vdisp.swift -o "$RUNNER_TEMP/vdisp")
+            nohup "$RUNNER_TEMP/vdisp" > "$OUT/vdisp.log" 2>&1 &
+            sleep 8
+            displayplacer list
+            cd src
+            git apply tools/store-shots/mac-shot-edits.patch
+            (cd ios/RevealTheDreamPrototype && xcodebuild -project RevealTheDreamPrototype.xcodeproj -scheme RevealTheDreamPrototype -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build) > "$OUT/build.log" 2>&1
+            grep -q "BUILD SUCCEEDED" "$OUT/build.log" || { echo "build failed"; grep error: "$OUT/build.log" | head -20; }
+            A="$RUNNER_TEMP/RTD Shot Copy.app"
+            ditto "$RUNNER_TEMP/dd/Build/Products/Release-maccatalyst/Reveal the Dream.app" "$A"
+            rm -rf "$A/Contents/PlugIns" "$A/Contents/Watch"
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.revealthedream.shotcopy" -c "Set :CFBundleName RTD Shot Copy" "$A/Contents/Info.plist"
+            codesign --force --deep --sign - "$A"
+            cd tools/store-shots && CI=1 python3 -B capture_q_mac_row.py "$A" "$OUT" $LANGS
+          } > "$OUT/run.log" 2>&1 || true
+          echo "pictures: $(find "$OUT" -name '*.png' | wc -l | tr -d ' ')  build failed: $(grep -c 'build failed' "$OUT/run.log")"
+      - name: Encrypt
+        if: always()
+        run: |
+          tar -czf out.tgz -C "$RUNNER_TEMP" out
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in out.tgz -out shots.enc pub/ci/shots-cert.pem
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: shots-macrow
+          path: shots.enc
+          retention-days: 3
