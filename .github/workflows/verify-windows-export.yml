@@ -1,0 +1,62 @@
+name: Windows finished-reveal export check (encrypted)
+
+# The log is public, so every build line goes to a file encrypted with the result pictures.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit of the private repo"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: pub
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: none298-dotcom/revealthedream
+          ref: ${{ inputs.ref }}
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          persist-credentials: false
+          path: src
+      - name: Export finished reveals (output hidden)
+        shell: bash
+        run: |
+          OUT="$(cygpath -u "$RUNNER_TEMP")/out"; mkdir -p "$OUT"
+          rc=0
+          {
+            set -x
+            export JAVA_HOME="$JAVA_HOME_17_X64"
+            export REVEAL_DESKTOP_DATA_DIR="$RUNNER_TEMP\\wd"
+            cd "$(cygpath -u "$GITHUB_WORKSPACE")/src/android"
+            ./gradlew --no-daemon :desktop:run --args="--verify seed-gallery premium" &&
+            ./gradlew --no-daemon :desktop:run --args="--verify export-finished"
+            r=$?
+            find . -name 'export-*.png' -exec cp {} "$OUT/" \;
+            exit_code=$r
+          } > "$OUT/run.log" 2>&1
+          n=$(find "$OUT" -name 'export-*.png' -size +10k | wc -l | tr -d ' ')
+          echo "exit=$exit_code exports=$n"
+          [ "$exit_code" = 0 ] && [ "$n" -gt 0 ]
+      - name: Encrypt
+        if: always()
+        shell: bash
+        run: |
+          cd "$(cygpath -u "$RUNNER_TEMP")"
+          tar -czf out.tgz out
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in out.tgz -out "$(cygpath -u "$GITHUB_WORKSPACE")/shots.enc" "$(cygpath -u "$GITHUB_WORKSPACE")/pub/ci/shots-cert.pem"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: windows-export
+          path: shots.enc
+          retention-days: 3
