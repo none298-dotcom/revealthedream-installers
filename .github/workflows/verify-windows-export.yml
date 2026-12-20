@@ -38,7 +38,11 @@ jobs:
             export JAVA_HOME="$JAVA_HOME_17_X64"
             export REVEAL_DESKTOP_DATA_DIR="$RUNNER_TEMP\\wd"
             cd "$(cygpath -u "$GITHUB_WORKSPACE")/src/android"
-            ./gradlew --no-daemon :desktop:run --args="--verify seed-gallery premium $(cygpath -m "$GITHUB_WORKSPACE")/src/site/assets/demo" &&
+            mkdir -p "$RUNNER_TEMP/demo" &&
+            cp store/photos/steps.jpg "$RUNNER_TEMP/demo/steps-4-5.jpg" &&
+            cp store/photos/australia.jpg "$RUNNER_TEMP/demo/australia-4-5.jpg" &&
+            cp store/photos/beach.jpg "$RUNNER_TEMP/demo/beach-1-1.jpg" &&
+            ./gradlew --no-daemon :desktop:run --args="--verify seed-gallery premium $(cygpath -m "$RUNNER_TEMP")/demo" &&
             ./gradlew --no-daemon :desktop:run --args="--verify export-finished"
             r=$?
             find . -name 'export-*.png' -exec cp {} "$OUT/" \;
