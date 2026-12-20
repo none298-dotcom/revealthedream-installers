@@ -33,7 +33,7 @@ jobs:
       matrix:
         lang: ${{ fromJSON(inputs.languages) }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -60,7 +60,7 @@ jobs:
           U=$(xcrun simctl create shots $TYPE "$RT") || exit 1
           python3 -m pip install --user --break-system-packages pillow >/dev/null 2>&1
           cd src/tools/store-shots
-          sed -i '' "s|/Users/admin/Reveal The Dream App|$GITHUB_WORKSPACE/src|g" ios-lang-run.sh qshots-ios.sh qmedium-ios.sh qwidgets-ipad.sh
+          sed -i '' "s|/Users/admin/Reveal The Dream App|$GITHUB_WORKSPACE/src|g" ios-lang-run.sh qshots-ios.sh qmedium-ios.sh qwidgets-ipad.sh qwidgets-ios.sh ../../store-assets/project-q/tools/qrest.sh
           {
             zsh ios-lang-run.sh $U "$OUT" $L "$RUNNER_TEMP/dd" rebuild
             NT=$(python3 -c "import json,sys;print(json.load(open('$GITHUB_WORKSPACE/src/design/store/project-q-panel-captions.json'))['copy']['$L']['newTitle'])")
@@ -70,6 +70,8 @@ jobs:
               zsh qwidgets-ipad.sh $U "$OUT" $L "$RUNNER_TEMP/dd"
             else
               zsh qmedium-ios.sh $U "$OUT" $L "$RUNNER_TEMP/dd"
+              zsh qwidgets-ios.sh $U "$OUT" $L "$RUNNER_TEMP/dd"
+              zsh ../../store-assets/project-q/tools/qrest.sh $U "$RUNNER_TEMP/dd" "$OUT" $L
             fi
           } > "$OUT/run.log" 2>&1 || true
           echo "pictures: $(find "$OUT" -name '*.png' | wc -l | tr -d ' ')  build failed: $(grep -c 'build failed' "$OUT/run.log")"
