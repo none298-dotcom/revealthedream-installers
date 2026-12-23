@@ -105,17 +105,11 @@ jobs:
                 # both orientations; a pixel_tablet is naturally landscape, so rotation 1 is portrait
                 python3 $T/capture_q_android.py $S "$OUT/landscape" $L "$NT"
                 python3 $T/capture_q_android.py $S "$OUT/portrait" $L "$NT" --landscape
-                # widget probe, last so a failure cannot cost the app screens: upright, place in English, then switch language
+                # Home Screen widgets, last so a failure cannot cost the app screens: upright, place in English, then the states
                 "$ADB" shell wm size reset; "$ADB" shell settings put system user_rotation 1
                 python3 $T/stage_android.py $S en showcase
                 python3 $T/place_widgets_android.py $S
-                python3 $T/stage_android.py $S $L showcase
-                "$ADB" shell am start -n "$("$ADB" shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER com.revealthedream | tail -1 | tr -d '\r')"; sleep 45
-                "$ADB" shell input keyevent KEYCODE_HOME; sleep 30
-                mkdir -p "$OUT/widgets"; "$ADB" exec-out screencap -p > "$OUT/widgets/home-$L.png"
-                for db in $("$ADB" shell ls /data/data/com.google.android.apps.nexuslauncher/databases/ | tr -d '\r' | grep '^launcher.*\.db$'); do
-                  echo "== $db"; "$ADB" shell "sqlite3 /data/data/com.google.android.apps.nexuslauncher/databases/$db 'select appWidgetId,screen,cellX,cellY,spanX,spanY from favorites where itemType=4'"
-                done
+                python3 $T/capture_widgets_tablet.py $S "$OUT/widgets" $L
               fi
             fi
             "$ADB" emu kill
