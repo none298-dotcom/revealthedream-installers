@@ -96,11 +96,11 @@ jobs:
             else
               NT=$(python3 -c "import json,sys;print(json.load(open('design/store/project-q-panel-captions.json'))['copy']['$L']['newTitle'])")
               if [ "$DEVICE" = phone ]; then
+                python3 $T/capture_q_android.py $S "$OUT" $L "$NT"
+                # widgets last so a failure cannot cost the app screens: place in English, then the states
                 python3 $T/stage_android.py $S en showcase
                 python3 $T/place_widgets_android.py $S
-                python3 $T/capture_q_android.py $S "$OUT" $L "$NT"
-                python3 $T/stage_android.py $S $L showcase
-                python3 $T/capture_widgets_android.py $S "$OUT" $L
+                python3 $T/capture_widgets_tablet.py $S "$OUT/widgets" $L
               else
                 # both orientations; a pixel_tablet is naturally landscape, so rotation 1 is portrait
                 python3 $T/capture_q_android.py $S "$OUT/landscape" $L "$NT"
