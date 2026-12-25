@@ -40,6 +40,10 @@ permissions:
   contents: read
   actions: read
 
+env:
+  # Public log: compiler output must not quote the private source.
+  RUSTFLAGS: -Awarnings
+
 jobs:
   build-and-verify:
     runs-on: ubuntu-22.04
@@ -88,8 +92,8 @@ jobs:
           rustc --version
           test -f android/desktop/checkout-helper/Cargo.lock || { echo "android/desktop/checkout-helper/Cargo.lock is not committed. Generate it once with Rust 1.85.0 (resolver 3 in the manifest) and commit it. Every build and test below runs with --locked, so only the committed lock is used."; exit 1; }
           cd android/desktop/checkout-helper
-          cargo test --locked --release
-          cargo build --locked --release
+          cargo test --locked --release --message-format short
+          cargo build --locked --release --message-format short
           mkdir -p ../resources/linux
           install -m 0755 target/release/rtd-checkout-helper ../resources/linux/rtd-checkout-helper
           ls -l ../resources/linux/rtd-checkout-helper

@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Public log: compiler output must not quote the private source.
+  RUSTFLAGS: -Awarnings
+
 jobs:
   proof:
     runs-on: windows-2022
@@ -65,9 +69,9 @@ jobs:
         working-directory: android/desktop/checkout-helper
         run: |
           if (-not (Test-Path Cargo.lock)) { Write-Error "Cargo.lock is not committed."; exit 1 }
-          cargo test --locked --release
+          cargo test --locked --release --message-format short
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --locked --release
+          cargo build --locked --release --message-format short
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $exe = "target\release\rtd-checkout-helper.exe"
           if (-not (Test-Path $exe)) { Write-Error "No helper was built."; exit 1 }
