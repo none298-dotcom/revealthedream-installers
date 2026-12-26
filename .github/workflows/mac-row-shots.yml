@@ -39,6 +39,7 @@ jobs:
           OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
           # progress only (a line count) in the public log
           (while sleep 300; do echo "build log lines: $(wc -l < "$OUT/build.log" 2>/dev/null), pictures: $(find "$OUT" -name '*.png' | wc -l)"; done) &
+          HB=$!
           {
             X=$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1); sudo xcode-select -s "$X"
             python3 -m pip install --user --break-system-packages pillow
@@ -60,6 +61,7 @@ jobs:
             codesign --force --deep --sign - "$A"
             cd tools/store-shots && CI=1 python3 -B capture_q_mac_row.py "$A" "$OUT" $LANGS
           } > "$OUT/run.log" 2>&1 || true
+          pkill -P $HB || true; kill $HB || true
           echo "pictures: $(find "$OUT" -name '*.png' | wc -l | tr -d ' ')  build failed: $(grep -c 'build failed' "$OUT/run.log")"
       - name: Encrypt
         if: always()
