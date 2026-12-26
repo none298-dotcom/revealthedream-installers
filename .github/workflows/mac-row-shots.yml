@@ -37,6 +37,8 @@ jobs:
           LANGS: ${{ inputs.languages }}
         run: |
           OUT="$RUNNER_TEMP/out"; mkdir -p "$OUT"
+          # progress only (a line count) in the public log
+          (while sleep 300; do echo "build log lines: $(wc -l < "$OUT/build.log" 2>/dev/null), pictures: $(find "$OUT" -name '*.png' | wc -l)"; done) &
           {
             X=$(ls -d /Applications/Xcode_[0-9]*.app | sort -V | tail -1); sudo xcode-select -s "$X"
             python3 -m pip install --user --break-system-packages pillow
@@ -49,7 +51,7 @@ jobs:
             displayplacer list
             cd src
             git apply tools/store-shots/mac-shot-edits.patch
-            (cd ios/RevealTheDreamPrototype && xcodebuild -project RevealTheDreamPrototype.xcodeproj -scheme RevealTheDreamPrototype -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build) > "$OUT/build.log" 2>&1
+            (cd ios/RevealTheDreamPrototype && perl -e 'alarm 3000; exec @ARGV' xcodebuild -project RevealTheDreamPrototype.xcodeproj -scheme RevealTheDreamPrototype -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES SWIFT_OPTIMIZATION_LEVEL=-Onone SWIFT_COMPILATION_MODE=incremental build) > "$OUT/build.log" 2>&1
             grep -q "BUILD SUCCEEDED" "$OUT/build.log" || { echo "build failed"; grep error: "$OUT/build.log" | head -20; }
             A="$RUNNER_TEMP/RTD Shot Copy.app"
             ditto "$RUNNER_TEMP/dd/Build/Products/Release-maccatalyst/Reveal the Dream.app" "$A"
