@@ -49,7 +49,7 @@ jobs:
             displayplacer list
             cd src
             git apply tools/store-shots/mac-shot-edits.patch
-            (cd ios/RevealTheDreamPrototype && xcodebuild -project RevealTheDreamPrototype.xcodeproj -scheme RevealTheDreamPrototype -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build) > "$OUT/build.log" 2>&1
+            (cd ios/RevealTheDreamPrototype && xcodebuild -project RevealTheDreamPrototype.xcodeproj -scheme RevealTheDreamPrototype -configuration Release -destination 'platform=macOS,variant=Mac Catalyst' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build) > "$OUT/build.log" 2>&1
             grep -q "BUILD SUCCEEDED" "$OUT/build.log" || { echo "build failed"; grep error: "$OUT/build.log" | head -20; }
             A="$RUNNER_TEMP/RTD Shot Copy.app"
             ditto "$RUNNER_TEMP/dd/Build/Products/Release-maccatalyst/Reveal the Dream.app" "$A"
